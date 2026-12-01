@@ -44,6 +44,9 @@ func newStore() *Store {
 	return &Store{Version: 1, Feeds: map[string]FeedState{}}
 }
 
+// NewInMemory returns an empty store that is not bound to any file.
+func NewInMemory() *Store { return newStore() }
+
 // Load reads state from path. A missing file yields an empty Store and no
 // error. A corrupted file is renamed aside and reported, with an empty Store
 // returned so the caller can carry on.
