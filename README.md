@@ -73,6 +73,34 @@ cd x-monitor && make build && ./bin/x-monitor version
 
 Configuration changes take effect within one interval — no restart needed.
 
+## Run on GitHub Actions (no server)
+
+If you would rather not keep a machine running, the bundled `poll` workflow polls every
+30 minutes from GitHub and needs no server, no credit card, and nothing to maintain.
+
+1. **Set the webhook secret** — Settings → Secrets and variables → Actions → Secrets →
+   New repository secret. Name it `WECOM_WEBHOOK` (or `FEISHU_WEBHOOK` / `GENERIC_WEBHOOK`),
+   value is the full robot webhook URL.
+
+2. **Turn it on** — same screen, Variables tab → New repository variable →
+   name `XMONITOR_POLL`, value `true`. (The variable exists so forks don't run a job that
+   can't work without your secret.)
+
+3. **Choose accounts** — edit `feeds.txt`, one screen name per line.
+
+4. **Test it** — Actions → poll → Run workflow. The log shows the cycle result.
+
+Seen-post state is committed to a separate `state` branch, so runs never re-push, and the
+branch doubles as the monthly heartbeat that stops GitHub from disabling the schedule after
+60 days of inactivity.
+
+Notes:
+
+- First run only records existing posts and pushes nothing, exactly like `x-monitor run`.
+- GitHub's scheduler can be delayed by several minutes under load; expect 30–45 minute latency.
+- Don't run this and a local `x-monitor run` against the same channel — you will get
+  duplicate pushes, because each keeps its own seen-post state.
+
 ## Behaviour
 
 - **First run is silent.** The first time an account is polled, existing posts are recorded

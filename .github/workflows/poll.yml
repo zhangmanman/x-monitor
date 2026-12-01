@@ -1,0 +1,133 @@
+# Poll X accounts on a schedule and push new posts — no server required.
+#
+# Setup (see README "Run on GitHub Actions"):
+#   1. Settings → Secrets and variables → Actions → Secrets:
+#        WECOM_WEBHOOK      (or FEISHU_WEBHOOK / GENERIC_WEBHOOK)
+#   2. Settings → Secrets and variables → Actions → Variables:
+#        XMONITOR_POLL = true
+#   3. Edit feeds.txt to choose the accounts.
+#
+# The XMONITOR_POLL variable keeps forks from running (and failing) this job.
+# Seen-post state lives in a separate `state` branch so runs don't re-push.
+
+name: poll
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: poll
+  cancel-in-progress: false
+
+env:
+  XMONITOR_VERSION: "0.1.1"
+  XDG_CONFIG_HOME: ${{ github.workspace }}/.cfg
+  XDG_STATE_HOME: ${{ github.workspace }}/.st
+
+jobs:
+  poll:
+    if: vars.XMONITOR_POLL == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install x-monitor
+        run: |
+          set -euo pipefail
+          url="https://github.com/zhangmanman/x-monitor/releases/download/v${XMONITOR_VERSION}/x-monitor_${XMONITOR_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o /tmp/xm.tgz "$url"
+          tar xzf /tmp/xm.tgz -C /tmp
+          sudo install -m755 /tmp/x-monitor /usr/local/bin/x-monitor
+          x-monitor version
+
+      - name: Configure channels
+        env:
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          GENERIC_WEBHOOK: ${{ secrets.GENERIC_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          configured=0
+          if [ -n "${WECOM_WEBHOOK:-}" ]; then x-monitor webhook wecom "$WECOM_WEBHOOK"; configured=1; fi
+          if [ -n "${FEISHU_WEBHOOK:-}" ]; then x-monitor webhook feishu "$FEISHU_WEBHOOK"; configured=1; fi
+          if [ -n "${GENERIC_WEBHOOK:-}" ]; then x-monitor webhook generic "$GENERIC_WEBHOOK"; configured=1; fi
+          if [ "$configured" = "0" ]; then
+            echo "::error::No webhook secret set. Add WECOM_WEBHOOK (or FEISHU_WEBHOOK / GENERIC_WEBHOOK) under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Configure feeds
+        run: |
+          set -euo pipefail
+          grep -Ev '^[[:space:]]*(#|$)' feeds.txt | sed 's/^[[:space:]]*@//' > /tmp/feeds || true
+          if [ ! -s /tmp/feeds ]; then
+            echo "::error::feeds.txt has no accounts"
+            exit 1
+          fi
+          while read -r account; do
+            x-monitor add "$account"
+          done < /tmp/feeds
+
+      - name: Restore seen state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$XDG_STATE_HOME/x-monitor"
+          curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            -o "$XDG_STATE_HOME/x-monitor/state.json" \
+            "https://api.github.com/repos/${{ github.repository }}/contents/state.json?ref=state" \
+            && echo "restored state from the state branch" \
+            || echo "no previous state (first run): existing posts will be recorded, not pushed"
+
+      - name: Poll
+        run: x-monitor once
+
+      - name: Save seen state
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          f="$XDG_STATE_HOME/x-monitor/state.json"
+          if [ ! -f "$f" ]; then
+            echo "no state file was written this run; nothing to save"
+            exit 0
+          fi
+
+          repo="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          work="$RUNNER_TEMP/state-repo"
+          if ! git clone -q --depth 1 --branch state "$repo" "$work" 2>/dev/null; then
+            mkdir -p "$work"
+            git -C "$work" init -q -b state
+            git -C "$work" remote add origin "$repo"
+          fi
+
+          cp "$f" "$work/state.json"
+          git -C "$work" add state.json
+
+          # GitHub disables scheduled workflows after 60 days without repository
+          # activity. Write a heartbeat at least every 20 days to stay alive.
+          last=$(git -C "$work" log -1 --format=%ct 2>/dev/null || echo 0)
+          if [ $(( $(date +%s) - last )) -gt 1728000 ]; then
+            date -u +%FT%TZ > "$work/.heartbeat"
+            git -C "$work" add .heartbeat
+          fi
+
+          if git -C "$work" diff --cached --quiet; then
+            echo "state unchanged; nothing to commit"
+            exit 0
+          fi
+
+          git -C "$work" -c user.name=x-monitor -c user.email=x-monitor@users.noreply.github.com \
+            commit -qm "state: $(date -u +%FT%TZ)"
+          git -C "$work" push -q origin state
+          echo "state saved"
