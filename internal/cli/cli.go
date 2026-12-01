@@ -320,7 +320,15 @@ func cmdRun(stdout, stderr io.Writer) int {
 	defer stop()
 
 	fmt.Fprintf(stdout, "x-monitor %s running, interval %ds\n", version.Short(), cfg.IntervalSeconds)
+	return loop(ctx, cfg, st, stdout, stderr)
+}
+
+// loop polls until ctx is cancelled. It reloads the config every cycle so
+// `x-monitor add` / `webhook` take effect without restarting the service; a
+// broken config on disk keeps the last good one in memory.
+func loop(ctx context.Context, cfg *config.Config, st *state.Store, stdout, stderr io.Writer) int {
 	for {
+		cfg = reloadConfig(cfg, stderr)
 		p := buildPoller(cfg, st)
 		stats, err := p.RunOnce(ctx)
 		if err != nil {
@@ -336,6 +344,21 @@ func cmdRun(stdout, stderr io.Writer) int {
 		case <-time.After(time.Duration(cfg.IntervalSeconds) * time.Second):
 		}
 	}
+}
+
+// reloadConfig returns the config on disk when it parses and validates,
+// otherwise the previous one.
+func reloadConfig(prev *config.Config, stderr io.Writer) *config.Config {
+	next, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(stderr, "config reload failed, keeping previous: %v\n", err)
+		return prev
+	}
+	if err := next.Validate(); err != nil {
+		fmt.Fprintf(stderr, "config incomplete, keeping previous: %v\n", err)
+		return prev
+	}
+	return next
 }
 
 func cmdHealth(stdout, stderr io.Writer) int {
