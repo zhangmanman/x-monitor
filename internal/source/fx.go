@@ -20,7 +20,7 @@ type FxSource struct {
 func NewFxSource(baseURL string) *FxSource {
 	return &FxSource{
 		BaseURL:    baseURL,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		HTTPClient: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 

@@ -320,6 +320,11 @@ func cmdOnce(stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "pushed %d, failed %d, skipped %d, first-run feeds %d\n",
 		stats.Pushed, stats.Failed, stats.Skipped, stats.Firsts)
+	if stats.FetchFailed > 0 && stats.FetchFailed == len(cfg.Feeds) {
+		// Every account failed to fetch: a cron job must not read this as success.
+		fmt.Fprintln(stderr, "every account failed to fetch this cycle")
+		return exitError
+	}
 	return exitOK
 }
 

@@ -127,3 +127,42 @@ func TestRunLoopReleasesLock(t *testing.T) {
 	}
 	l.Release()
 }
+
+// Fix: `once` must exit non-zero when every account fails to fetch, so a cron
+// job notices instead of reporting success.
+func TestOnceExitsNonZeroWhenAllFeedsFail(t *testing.T) {
+	isolate(t)
+	fakeSrc(t, nil, context.DeadlineExceeded)
+	run(t, "webhook", "generic", "https://example.com/hook")
+	run(t, "add", "a")
+	code, _, errb := run(t, "once")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 when every feed fetch failed (err=%q)", code, errb)
+	}
+}
+
+// Guard: a partial fetch failure is still a successful cycle.
+func TestOnceStaysZeroWhenSomeFeedsFail(t *testing.T) {
+	isolate(t)
+	run(t, "webhook", "generic", "https://example.com/hook")
+	run(t, "add", "a")
+	run(t, "add", "b")
+
+	old := sourceFactory
+	t.Cleanup(func() { sourceFactory = old })
+	sourceFactory = func(string) source.Source { return &partialSource{} }
+
+	code, _, _ := run(t, "once")
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 when only some feeds fail", code)
+	}
+}
+
+type partialSource struct{}
+
+func (p *partialSource) Fetch(_ context.Context, name string, _ int) ([]source.Tweet, error) {
+	if name == "a" {
+		return nil, context.DeadlineExceeded
+	}
+	return []source.Tweet{{ID: "1", AuthorScreenName: name}}, nil
+}

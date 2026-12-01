@@ -15,10 +15,11 @@ import (
 
 // Stats summarises one RunOnce cycle.
 type Stats struct {
-	Pushed  int
-	Failed  int
-	Skipped int
-	Firsts  int
+	Pushed      int
+	Failed      int
+	Skipped     int
+	Firsts      int
+	FetchFailed int
 }
 
 // Poller wires a source, state store and notifiers together.
@@ -81,6 +82,7 @@ func (p *Poller) RunOnce(ctx context.Context) (Stats, error) {
 	for _, feed := range p.Cfg.Feeds {
 		tweets, err := p.Src.Fetch(ctx, feed.ScreenName, p.Cfg.Source.MaxPages)
 		if err != nil {
+			st.FetchFailed++
 			p.logger().Printf("feed %s: fetch failed: %v", feed.ScreenName, err)
 			continue
 		}
