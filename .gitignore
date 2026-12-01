@@ -1,7 +1,21 @@
+# build output
 bin/
 dist/
-*.log
+
+# runtime state & logs
 data/
+logs/
+*.log
+
+# legacy python/rsshub monitor (not part of the Go project)
 runtime/
 rsshub/
-.relay-test/
+relay/
+launchd/
+smartpage/
+
+# supervisor scratch
+.superpowers/
+
+# os noise
+.DS_Store
