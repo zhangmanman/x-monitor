@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/zhangmanman/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/lockfile"
 	"github.com/zhangmanman/x-monitor/internal/notify"
 	"github.com/zhangmanman/x-monitor/internal/poller"
 	"github.com/zhangmanman/x-monitor/internal/source"
@@ -253,6 +255,11 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	fmt.Fprintln(stdout, "test message sent")
+	if len(errs) > 0 {
+		// Some channel failed: the user must not believe all channels work.
+		fmt.Fprintf(stderr, "%d channel(s) failed\n", len(errs))
+		return exitError
+	}
 	return exitOK
 }
 
@@ -300,6 +307,11 @@ func cmdOnce(stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
+	lock, ok := takeLock(stderr)
+	if !ok {
+		return exitError
+	}
+	defer lock.Release()
 	p := buildPoller(cfg, st)
 	stats, err := p.RunOnce(context.Background())
 	if err != nil {
@@ -327,15 +339,24 @@ func cmdRun(stdout, stderr io.Writer) int {
 // `x-monitor add` / `webhook` take effect without restarting the service; a
 // broken config on disk keeps the last good one in memory.
 func loop(ctx context.Context, cfg *config.Config, st *state.Store, stdout, stderr io.Writer) int {
+	lock, ok := takeLock(stderr)
+	if !ok {
+		return exitError
+	}
+	defer lock.Release()
 	for {
 		cfg = reloadConfig(cfg, stderr)
-		p := buildPoller(cfg, st)
-		stats, err := p.RunOnce(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "cycle error: %v\n", err)
+		if err := cfg.Validate(); err != nil {
+			fmt.Fprintf(stdout, "[%s] idle: %v\n", time.Now().Format("15:04:05"), err)
 		} else {
-			fmt.Fprintf(stdout, "[%s] pushed %d, failed %d, skipped %d\n",
-				time.Now().Format("15:04:05"), stats.Pushed, stats.Failed, stats.Skipped)
+			p := buildPoller(cfg, st)
+			stats, err := p.RunOnce(ctx)
+			if err != nil {
+				fmt.Fprintf(stderr, "cycle error: %v\n", err)
+			} else {
+				fmt.Fprintf(stdout, "[%s] pushed %d, failed %d, skipped %d\n",
+					time.Now().Format("15:04:05"), stats.Pushed, stats.Failed, stats.Skipped)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -346,8 +367,9 @@ func loop(ctx context.Context, cfg *config.Config, st *state.Store, stdout, stde
 	}
 }
 
-// reloadConfig returns the config on disk when it parses and validates,
-// otherwise the previous one.
+// reloadConfig returns the config on disk when it parses, otherwise the
+// previous one. A valid config that became empty is adopted — `remove` the
+// last account must stop polling, not keep the stale one alive.
 func reloadConfig(prev *config.Config, stderr io.Writer) *config.Config {
 	next, err := loadConfig()
 	if err != nil {
@@ -355,8 +377,7 @@ func reloadConfig(prev *config.Config, stderr io.Writer) *config.Config {
 		return prev
 	}
 	if err := next.Validate(); err != nil {
-		fmt.Fprintf(stderr, "config incomplete, keeping previous: %v\n", err)
-		return prev
+		fmt.Fprintf(stderr, "config note: %v (idling until configured)\n", err)
 	}
 	return next
 }
@@ -408,4 +429,15 @@ func cmdHealth(stdout, stderr io.Writer) int {
 
 func loadConfig() (*config.Config, error) {
 	return config.Load(config.Path())
+}
+
+// takeLock prevents two processes (brew services' `run` plus a cron `once`)
+// from reading the same state slice and double-pushing.
+func takeLock(stderr io.Writer) (*lockfile.Lock, bool) {
+	lock, err := lockfile.Acquire(filepath.Join(state.Dir(), "lock"))
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return nil, false
+	}
+	return lock, true
 }

@@ -152,3 +152,21 @@ func TestPathHonoursXDG(t *testing.T) {
 		t.Errorf("Path() = %q", got)
 	}
 }
+
+// Fix: a hand-edited config may write "@ElonMusk"; normalize on load so the
+// author filter still matches (otherwise the feed silently never pushes).
+func TestLoadNormalizesFeedNames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	content := "[[feeds]]\nscreen_name = \"@ElonMusk\"\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Feeds) != 1 || cfg.Feeds[0].ScreenName != "elonmusk" {
+		t.Errorf("feeds = %+v, want normalized elonmusk", cfg.Feeds)
+	}
+}

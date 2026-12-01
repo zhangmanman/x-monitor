@@ -211,3 +211,35 @@ func TestBuildOnlyConfiguredChannels(t *testing.T) {
 		t.Errorf("names = %v", []string{ns[0].Name(), ns[1].Name()})
 	}
 }
+
+// Fix: webhook URLs carry secrets in the query string; errors must not echo
+// them into logs (brew services keeps stderr on disk).
+func TestErrorsRedactWebhookSecret(t *testing.T) {
+	// port 1 refuses connections, producing a *url.Error that embeds the URL
+	secret := "SUPERSECRET123"
+	u := "http://127.0.0.1:1/hook?key=" + secret
+	for name, n := range map[string]Notifier{
+		"wecom":   NewWecom(u),
+		"feishu":  NewFeishu(u),
+		"generic": NewGeneric(u),
+	} {
+		err := n.Send(context.Background(), sample())
+		if err == nil {
+			t.Fatalf("%s: want an error for an unreachable host", name)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: error leaks the webhook secret: %v", name, err)
+		}
+	}
+}
+
+// Fix: video URLs carry query strings (?tag=12); the placeholder must still
+// say [视频].
+func TestBodyTextVideoWithQuery(t *testing.T) {
+	m := sample()
+	m.Text = ""
+	m.Media = []string{"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/x.mp4?tag=12"}
+	if got := BodyText(m); got != "[视频]" {
+		t.Errorf("BodyText = %q, want [视频]", got)
+	}
+}

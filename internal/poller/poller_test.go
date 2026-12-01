@@ -279,3 +279,18 @@ func equal(a, b []string) bool {
 	}
 	return true
 }
+
+// Fix: include_retweets=false must drop every record carrying reposted_by,
+// including someone else's repost of the monitored account.
+func TestFilterDropsForeignRepostOfUs(t *testing.T) {
+	tw := baseTweet("9", "openai")
+	tw.RepostedBy = ptr("fan") // a fan reposted us; not an original post
+	feed := config.Feed{ScreenName: "openai"}
+	if got := FilterTweets([]source.Tweet{tw}, feed); len(got) != 0 {
+		t.Errorf("default filter kept a repost record: %+v", got)
+	}
+	feed.IncludeRetweets = true
+	if got := FilterTweets([]source.Tweet{tw}, feed); len(got) != 1 {
+		t.Errorf("include_retweets=true should keep it, got %d", len(got))
+	}
+}

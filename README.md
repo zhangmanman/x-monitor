@@ -65,7 +65,7 @@ cd x-monitor && make build && ./bin/x-monitor version
 | `remove <name>` | Stop monitoring an account |
 | `list` | Show accounts and channels (webhooks are masked) |
 | `webhook <wecom\|feishu\|generic> <url>` | Configure a delivery channel |
-| `test [--channel <name>]` | Send a test message |
+| `test [--channel <name>]` | Send a test message; exits 1 if any channel fails |
 | `once` | Run one polling cycle and exit (cron-friendly) |
 | `run` | Poll continuously; reloads the config every cycle |
 | `health` | Check the data source and each account |
@@ -82,6 +82,8 @@ Configuration changes take effect within one interval — no restart needed.
   accepted it.
 - **One broken feed does not stop the others.** Fetch failures are logged and the cycle
   continues.
+- **One instance at a time.** `run` and `once` take a lock in the state directory; starting
+  a second one exits with an error instead of double-pushing.
 
 ## Configuration
 

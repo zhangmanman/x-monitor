@@ -2,6 +2,8 @@ package notify
 
 import (
 	"context"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -77,8 +79,8 @@ func BodyText(m Message) string {
 	if strings.TrimSpace(m.Text) != "" {
 		return m.Text
 	}
-	for _, u := range m.Media {
-		if strings.HasSuffix(strings.ToLower(u), ".mp4") {
+	for _, raw := range m.Media {
+		if ext := mediaExt(raw); ext == ".mp4" || ext == ".m3u8" {
 			return "[视频]"
 		}
 	}
@@ -86,4 +88,14 @@ func BodyText(m Message) string {
 		return "[图片]"
 	}
 	return ""
+}
+
+// mediaExt returns the lower-case file extension of a media URL, ignoring the
+// query string ("…/x.mp4?tag=12" → ".mp4").
+func mediaExt(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(path.Ext(u.Path))
 }

@@ -19,3 +19,6 @@ smartpage/
 
 # os noise
 .DS_Store
+
+# local tooling
+.tools/

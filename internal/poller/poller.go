@@ -62,7 +62,9 @@ func FilterTweets(tweets []source.Tweet, feed config.Feed) []source.Tweet {
 		if !isAuthor && !isReposter {
 			continue
 		}
-		if isReposter && !feed.IncludeRetweets {
+		// Any record carrying reposted_by is a repost of something, whether
+		// we made it or someone reposted us; include_retweets gates them all.
+		if t.RepostedBy != nil && !feed.IncludeRetweets {
 			continue
 		}
 		if t.ReplyingTo != nil && !feed.IncludeReplies {

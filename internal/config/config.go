@@ -90,7 +90,16 @@ func Load(path string) (*Config, error) {
 	if _, err := toml.DecodeFile(path, cfg); err != nil {
 		return nil, err
 	}
+	cfg.normalize()
 	return cfg, nil
+}
+
+// normalize fixes up hand-edited values so they match what the API returns:
+// screen names are lower-case and carry no leading "@".
+func (c *Config) normalize() {
+	for i := range c.Feeds {
+		c.Feeds[i].ScreenName = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.Feeds[i].ScreenName), "@")))
+	}
 }
 
 // Save writes the config atomically.
