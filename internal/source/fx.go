@@ -1,0 +1,173 @@
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// FxSource reads posts from a FxTwitter-compatible API.
+type FxSource struct {
+	BaseURL    string
+	HTTPClient *http.Client
+}
+
+// NewFxSource returns a source pointed at baseURL.
+func NewFxSource(baseURL string) *FxSource {
+	return &FxSource{
+		BaseURL:    baseURL,
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+type fxResponse struct {
+	Code    int         `json:"code"`
+	Results *[]fxResult `json:"results"`
+	Cursor  struct {
+		Top    string `json:"top"`
+		Bottom string `json:"bottom"`
+	} `json:"cursor"`
+}
+
+type fxResult struct {
+	Type             string `json:"type"`
+	ID               string `json:"id"`
+	URL              string `json:"url"`
+	Text             string `json:"text"`
+	CreatedAt        string `json:"created_at"`
+	CreatedTimestamp int64  `json:"created_timestamp"`
+	Author           *struct {
+		ScreenName string `json:"screen_name"`
+		Name       string `json:"name"`
+		AvatarURL  string `json:"avatar_url"`
+	} `json:"author"`
+	// Both are objects on the wire (e.g. {"screen_name":"OpenAI","status":"..."}),
+	// nullable. Only the screen name matters to callers.
+	ReplyingTo *struct {
+		ScreenName string `json:"screen_name"`
+	} `json:"replying_to"`
+	RepostedBy *struct {
+		ScreenName string `json:"screen_name"`
+	} `json:"reposted_by"`
+	Media *struct {
+		All []struct {
+			URL string `json:"url"`
+		} `json:"all"`
+	} `json:"media"`
+}
+
+// Fetch pulls up to maxPages pages of posts for screenName.
+func (f *FxSource) Fetch(ctx context.Context, screenName string, maxPages int) ([]Tweet, error) {
+	if maxPages < 1 {
+		maxPages = 1
+	}
+	var out []Tweet
+	cursor := ""
+	for page := 0; page < maxPages; page++ {
+		resp, err := f.fetchPage(ctx, screenName, cursor)
+		if err != nil {
+			return nil, err
+		}
+		if resp.Results == nil {
+			return nil, fmt.Errorf("fx: response for %s has no results field", screenName)
+		}
+		for _, r := range *resp.Results {
+			out = append(out, r.toTweet())
+		}
+		cursor = resp.Cursor.Bottom
+		if cursor == "" || len(*resp.Results) == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *FxSource) fetchPage(ctx context.Context, screenName, cursor string) (*fxResponse, error) {
+	u := f.BaseURL + "/2/profile/" + url.PathEscape(screenName) + "/statuses"
+	if cursor != "" {
+		u += "?cursor=" + url.QueryEscape(cursor)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "x-monitor (+https://github.com/zhangman01/x-monitor)")
+	req.Header.Set("Accept", "application/json")
+
+	httpResp, err := f.client().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fx: request for %s: %w", screenName, err)
+	}
+	defer httpResp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("fx: read body: %w", err)
+	}
+	if httpResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fx: %s returned HTTP %d", screenName, httpResp.StatusCode)
+	}
+
+	var resp fxResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("fx: decode response: %w", err)
+	}
+	if resp.Code != 200 {
+		return nil, fmt.Errorf("fx: %s returned code %d", screenName, resp.Code)
+	}
+	return &resp, nil
+}
+
+func (f *FxSource) client() *http.Client {
+	if f.HTTPClient != nil {
+		return f.HTTPClient
+	}
+	return http.DefaultClient
+}
+
+func (r fxResult) toTweet() Tweet {
+	t := Tweet{
+		ID:               r.ID,
+		URL:              r.URL,
+		Text:             r.Text,
+		CreatedAt:        parseTime(r.CreatedTimestamp, r.CreatedAt),
+		AuthorScreenName: "",
+	}
+	if r.ReplyingTo != nil {
+		t.ReplyingTo = &r.ReplyingTo.ScreenName
+	}
+	if r.RepostedBy != nil {
+		t.RepostedBy = &r.RepostedBy.ScreenName
+	}
+	if r.Author != nil {
+		t.AuthorScreenName = r.Author.ScreenName
+		t.AuthorName = r.Author.Name
+		t.AvatarURL = r.Author.AvatarURL
+	}
+	if r.Media != nil {
+		for _, m := range r.Media.All {
+			if m.URL != "" {
+				t.Media = append(t.Media, m.URL)
+			}
+		}
+	}
+	return t
+}
+
+// parseTime prefers the unix timestamp; the API serves inconsistent string
+// formats ("Mon, 30 Nov 2026 06:52:26 GMT" and "Mon Nov 30 18:22:21 +0000 2026").
+func parseTime(ts int64, s string) time.Time {
+	if ts > 0 {
+		return time.Unix(ts, 0).UTC()
+	}
+	for _, layout := range []string{time.RFC1123, "Mon Jan 02 15:04:05 -0700 2006", time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
