@@ -30,7 +30,7 @@ func TestFetchParsesFields(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := NewFxSource(srv.URL).Fetch(context.Background(), "foo", 3)
+	got, err := fastSource(srv.URL).Fetch(context.Background(), "foo", 3)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestFetchHTTP200ButCodeNot200(t *testing.T) {
 		w.Write([]byte(`{"code":404,"message":"NOT_FOUND","results":[]}`))
 	}))
 	defer srv.Close()
-	if _, err := NewFxSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
+	if _, err := fastSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
 		t.Fatal("want error when code != 200")
 	}
 }
@@ -77,7 +77,7 @@ func TestFetchMissingResultsDoesNotPanic(t *testing.T) {
 		w.Write([]byte(`{"code":200}`))
 	}))
 	defer srv.Close()
-	if _, err := NewFxSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
+	if _, err := fastSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
 		t.Fatal("want error when results is missing")
 	}
 }
@@ -97,7 +97,7 @@ func TestFetchPaginatesWithCursorAndStopsAtMaxPages(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := NewFxSource(srv.URL).Fetch(context.Background(), "x", 2)
+	got, err := fastSource(srv.URL).Fetch(context.Background(), "x", 2)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestFetchStopsWhenNoCursor(t *testing.T) {
 		w.Write([]byte(`{"code":200,"results":[{"id":"1"}],"cursor":{"bottom":""}}`))
 	}))
 	defer srv.Close()
-	if _, err := NewFxSource(srv.URL).Fetch(context.Background(), "x", 5); err != nil {
+	if _, err := fastSource(srv.URL).Fetch(context.Background(), "x", 5); err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
 	if calls != 1 {
@@ -129,7 +129,7 @@ func TestFetchHTTPError(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer srv.Close()
-	if _, err := NewFxSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
+	if _, err := fastSource(srv.URL).Fetch(context.Background(), "x", 1); err == nil {
 		t.Fatal("want error on HTTP 502")
 	}
 }
@@ -138,7 +138,7 @@ func TestFetchNetworkError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close() // closed server → connection refused
-	if _, err := NewFxSource(url).Fetch(context.Background(), "x", 1); err == nil {
+	if _, err := fastSource(url).Fetch(context.Background(), "x", 1); err == nil {
 		t.Fatal("want error on connection failure")
 	}
 }
@@ -158,5 +158,82 @@ func TestParseTimeFallbacks(t *testing.T) {
 	}
 	if got := parseTime(0, "garbage"); !got.IsZero() {
 		t.Errorf("unparseable should be zero, got %v", got)
+	}
+}
+
+// fastSource disables retries so failure-path tests stay quick.
+func fastSource(baseURL string) *FxSource {
+	s := NewFxSource(baseURL)
+	s.RetryBackoff = nil
+	return s
+}
+
+func TestFetchRetriesTransientFailure(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"code":404,"message":"NOT_FOUND"}`))
+			return
+		}
+		w.Write([]byte(`{"code":200,"results":[{"id":"1"}],"cursor":{"bottom":""}}`))
+	}))
+	defer srv.Close()
+
+	s := NewFxSource(srv.URL)
+	s.RetryBackoff = []time.Duration{time.Millisecond}
+	got, err := s.Fetch(context.Background(), "x", 1)
+	if err != nil {
+		t.Fatalf("Fetch should recover from a transient 404: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2 (one retry)", calls)
+	}
+	if len(got) != 1 {
+		t.Errorf("tweets = %d, want 1", len(got))
+	}
+}
+
+func TestFetchGivesUpAfterRetries(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	s := NewFxSource(srv.URL)
+	s.RetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	if _, err := s.Fetch(context.Background(), "x", 1); err == nil {
+		t.Fatal("want an error after all attempts fail")
+	}
+	if calls != 3 {
+		t.Errorf("calls = %d, want 3 (initial + 2 retries)", calls)
+	}
+}
+
+func TestFetchStopsRetryingWhenContextCancelled(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	s := NewFxSource(srv.URL)
+	s.RetryBackoff = []time.Duration{time.Hour}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if _, err := s.Fetch(ctx, "x", 1); err == nil {
+		t.Fatal("want an error")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("cancelled context should stop retries promptly, took %v", elapsed)
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1", calls)
 	}
 }

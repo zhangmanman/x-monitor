@@ -108,6 +108,8 @@ Notes:
 - **New posts are pushed oldest-first**, one message per post, spaced 4 s apart by default.
 - **A failed push is retried.** A post is only marked as seen after at least one channel
   accepted it.
+- **Transient source failures are retried.** The upstream API intermittently answers 404 or
+  times out for accounts that exist, so each fetch is attempted up to three times.
 - **One broken feed does not stop the others.** Fetch failures are logged and the cycle
   continues.
 - **One instance at a time.** `run` and `once` take a lock in the state directory; starting

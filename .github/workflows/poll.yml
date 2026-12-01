@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XMONITOR_VERSION: "0.1.1"
+  XMONITOR_VERSION: "0.1.2"
   XDG_CONFIG_HOME: ${{ github.workspace }}/.cfg
   XDG_STATE_HOME: ${{ github.workspace }}/.st
 
@@ -73,16 +73,6 @@ jobs:
           while read -r account; do
             x-monitor add "$account"
           done < /tmp/feeds
-
-      - name: Diagnose source (temporary)
-        run: |
-          url="https://api.fxtwitter.com/2/profile/elonmusk/statuses"
-          code=$(curl -sS -o /tmp/diag.json -w "%{http_code}" --max-time 30 "$url" || echo "000")
-          echo "status=$code bytes=$(wc -c < /tmp/diag.json 2>/dev/null || echo 0)"
-          echo "--- headers ---"
-          curl -sS -o /dev/null -D - --max-time 30 "$url" | head -20 || true
-          echo "--- body head ---"
-          head -c 400 /tmp/diag.json 2>/dev/null || true
 
       - name: Restore seen state
         env:

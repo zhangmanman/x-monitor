@@ -14,13 +14,18 @@ import (
 type FxSource struct {
 	BaseURL    string
 	HTTPClient *http.Client
+	// RetryBackoff is the wait before each retry attempt. The upstream API
+	// intermittently answers 404 or times out for an account that exists, so a
+	// failed attempt is worth repeating. nil disables retries.
+	RetryBackoff []time.Duration
 }
 
 // NewFxSource returns a source pointed at baseURL.
 func NewFxSource(baseURL string) *FxSource {
 	return &FxSource{
-		BaseURL:    baseURL,
-		HTTPClient: &http.Client{Timeout: 60 * time.Second},
+		BaseURL:      baseURL,
+		HTTPClient:   &http.Client{Timeout: 60 * time.Second},
+		RetryBackoff: []time.Duration{3 * time.Second, 8 * time.Second},
 	}
 }
 
@@ -86,7 +91,30 @@ func (f *FxSource) Fetch(ctx context.Context, screenName string, maxPages int) (
 	return out, nil
 }
 
+// fetchPage retries a failed attempt according to RetryBackoff.
 func (f *FxSource) fetchPage(ctx context.Context, screenName, cursor string) (*fxResponse, error) {
+	var lastErr error
+	for attempt := 0; attempt <= len(f.RetryBackoff); attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(f.RetryBackoff[attempt-1]):
+			}
+		}
+		resp, err := f.fetchPageOnce(ctx, screenName, cursor)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+func (f *FxSource) fetchPageOnce(ctx context.Context, screenName, cursor string) (*fxResponse, error) {
 	u := f.BaseURL + "/2/profile/" + url.PathEscape(screenName) + "/statuses"
 	if cursor != "" {
 		u += "?cursor=" + url.QueryEscape(cursor)
@@ -109,7 +137,7 @@ func (f *FxSource) fetchPage(ctx context.Context, screenName, cursor string) (*f
 		return nil, fmt.Errorf("fx: read body: %w", err)
 	}
 	if httpResp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fx: %s returned HTTP %d", screenName, httpResp.StatusCode)
+		return nil, fmt.Errorf("fx: %s returned HTTP %d: %s", screenName, httpResp.StatusCode, head(body, 120))
 	}
 
 	var resp fxResponse
@@ -170,4 +198,12 @@ func parseTime(ts int64, s string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// head returns at most n bytes of b, for error messages.
+func head(b []byte, n int) string {
+	if len(b) > n {
+		return string(b[:n]) + "…"
+	}
+	return string(b)
 }
