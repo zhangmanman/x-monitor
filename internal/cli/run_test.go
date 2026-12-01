@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhangman01/x-monitor/internal/config"
-	"github.com/zhangman01/x-monitor/internal/source"
-	"github.com/zhangman01/x-monitor/internal/state"
+	"github.com/zhangmanman/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/source"
+	"github.com/zhangmanman/x-monitor/internal/state"
 )
 
 // recordingSource records which feeds were polled.

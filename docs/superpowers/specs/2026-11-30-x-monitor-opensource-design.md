@@ -262,8 +262,8 @@ WARN（保证常驻进程不会因手误挂掉）。
 
 ### brew 分发（现实细节）
 
-- module path：`github.com/zhangman01/x-monitor`，`go 1.24`
-- 版本注入：`-ldflags "-X github.com/zhangman01/x-monitor/internal/version.Version={{.Version}}"`
+- module path：`github.com/zhangmanman/x-monitor`，`go 1.24`
+- 版本注入：`-ldflags "-X github.com/zhangmanman/x-monitor/internal/version.Version={{.Version}}"`
 - goreleaser 输出**按平台拆分**的 tarball：
   `x-monitor_{version}_{darwin,linux}_{amd64,arm64}.tar.gz`
 - formula 的 `on_arm` / `on_intel` 各自独立 `url`（含版本号）与**独立 `sha256`**
@@ -271,7 +271,7 @@ WARN（保证常驻进程不会因手误挂掉）。
 - 二进制名与 formula 同名 `x-monitor`
 - 发布方式：goreleaser 在打 `v*` tag 时触发 GitHub Actions，产物挂到 Release；
   tap 仓库（`homebrew-x-monitor`）里维护 `Formula/x-monitor.rb`，由 goreleaser 的
-  `brews:` 段自动写入，用户执行 `brew tap zhangman01/x-monitor && brew install x-monitor`
+  `brews:` 段自动写入，用户执行 `brew tap zhangmanman/x-monitor && brew install x-monitor`
 
 ### 测试
 

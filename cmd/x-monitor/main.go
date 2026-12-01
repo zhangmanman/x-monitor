@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/zhangman01/x-monitor/internal/cli"
+	"github.com/zhangmanman/x-monitor/internal/cli"
 )
 
 func main() {

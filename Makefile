@@ -1,4 +1,4 @@
-MODULE  := github.com/zhangman01/x-monitor
+MODULE  := github.com/zhangmanman/x-monitor
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)/internal/version.Commit=$(COMMIT)

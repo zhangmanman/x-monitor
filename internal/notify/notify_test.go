@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhangman01/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/config"
 )
 
 func sample() Message {

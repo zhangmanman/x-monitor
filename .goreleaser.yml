@@ -16,8 +16,8 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X github.com/zhangman01/x-monitor/internal/version.Version={{.Version}}
-      - -X github.com/zhangman01/x-monitor/internal/version.Commit={{.Commit}}
+      - -X github.com/zhangmanman/x-monitor/internal/version.Version={{.Version}}
+      - -X github.com/zhangmanman/x-monitor/internal/version.Commit={{.Commit}}
 
 archives:
   - formats: [tar.gz]
@@ -37,11 +37,11 @@ changelog:
 brews:
   - name: x-monitor
     repository:
-      owner: zhangman01
+      owner: zhangmanman
       name: homebrew-x-monitor
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     directory: Formula
-    homepage: https://github.com/zhangman01/x-monitor
+    homepage: https://github.com/zhangmanman/x-monitor
     description: Push new X posts from monitored accounts to WeCom, Feishu, or any webhook
     license: MIT
     install: |

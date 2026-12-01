@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- module path 固定 `github.com/zhangman01/x-monitor`，`go 1.24`
+- module path 固定 `github.com/zhangmanman/x-monitor`，`go 1.24`
 - 编译必须 `CGO_ENABLED=0`
 - 版本注入变量：`internal/version.Version`，由 `-ldflags` 写入
 - 所有账号比较统一 `strings.EqualFold`（X 账号大小写不敏感）
@@ -45,7 +45,7 @@
 - [ ] **Step 1: 初始化模块**
 
 ```bash
-cd ~/x-monitor && go mod init github.com/zhangman01/x-monitor && go mod edit -go=1.24
+cd ~/x-monitor && go mod init github.com/zhangmanman/x-monitor && go mod edit -go=1.24
 ```
 
 - [ ] **Step 2: 写 `internal/version/version.go`**
@@ -413,7 +413,7 @@ git commit -am "feat(cli): run loop with hot config reload"
 
 - [ ] **Step 1: 写 `.goreleaser.yml`**
 
-四平台（darwin/linux × amd64/arm64），`CGO_ENABLED=0`，ldflags 注入 Version/Commit，产出 tar.gz + checksums，`brews:` 段指向 `zhangman01/homebrew-x-monitor`。
+四平台（darwin/linux × amd64/arm64），`CGO_ENABLED=0`，ldflags 注入 Version/Commit，产出 tar.gz + checksums，`brews:` 段指向 `zhangmanman/homebrew-x-monitor`。
 
 - [ ] **Step 2: 写 release workflow**
 
@@ -464,8 +464,8 @@ brew install gh && gh auth login
 - [ ] **Step 3: 建仓库并推送**
 
 ```bash
-gh repo create zhangman01/x-monitor --public --source=. --push
-gh repo create zhangman01/homebrew-x-monitor --public
+gh repo create zhangmanman/x-monitor --public --source=. --push
+gh repo create zhangmanman/homebrew-x-monitor --public
 ```
 
 - [ ] **Step 4: 打 tag 触发发布**
@@ -477,7 +477,7 @@ git tag v0.1.0 && git push --tags
 - [ ] **Step 5: 验证安装**
 
 ```bash
-brew tap zhangman01/x-monitor && brew install x-monitor && x-monitor version
+brew tap zhangmanman/x-monitor && brew install x-monitor && x-monitor version
 ```
 
 - [ ] **Step 6: 用真实 webhook 做一次端到端验证**

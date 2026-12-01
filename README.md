@@ -13,14 +13,14 @@ x-monitor run
 ## Install
 
 ```bash
-brew tap zhangman01/x-monitor
+brew tap zhangmanman/x-monitor
 brew install x-monitor
 ```
 
 Or build from source (Go 1.24+):
 
 ```bash
-git clone https://github.com/zhangman01/x-monitor
+git clone https://github.com/zhangmanman/x-monitor
 cd x-monitor && make build && ./bin/x-monitor version
 ```
 

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhangman01/x-monitor/internal/config"
-	"github.com/zhangman01/x-monitor/internal/source"
+	"github.com/zhangmanman/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/source"
 )
 
 // isolate points XDG dirs at temp dirs and returns them.

@@ -1,4 +1,4 @@
-module github.com/zhangman01/x-monitor
+module github.com/zhangmanman/x-monitor
 
 go 1.24
 

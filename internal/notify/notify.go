@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhangman01/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/config"
 )
 
 // Message is a normalised post ready for delivery.

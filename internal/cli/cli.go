@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zhangman01/x-monitor/internal/config"
-	"github.com/zhangman01/x-monitor/internal/notify"
-	"github.com/zhangman01/x-monitor/internal/poller"
-	"github.com/zhangman01/x-monitor/internal/source"
-	"github.com/zhangman01/x-monitor/internal/state"
-	"github.com/zhangman01/x-monitor/internal/version"
+	"github.com/zhangmanman/x-monitor/internal/config"
+	"github.com/zhangmanman/x-monitor/internal/notify"
+	"github.com/zhangmanman/x-monitor/internal/poller"
+	"github.com/zhangmanman/x-monitor/internal/source"
+	"github.com/zhangmanman/x-monitor/internal/state"
+	"github.com/zhangmanman/x-monitor/internal/version"
 )
 
 // Exit codes.

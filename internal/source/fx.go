@@ -95,7 +95,7 @@ func (f *FxSource) fetchPage(ctx context.Context, screenName, cursor string) (*f
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "x-monitor (+https://github.com/zhangman01/x-monitor)")
+	req.Header.Set("User-Agent", "x-monitor (+https://github.com/zhangmanman/x-monitor)")
 	req.Header.Set("Accept", "application/json")
 
 	httpResp, err := f.client().Do(req)
