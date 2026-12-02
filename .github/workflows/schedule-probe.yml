@@ -1,0 +1,16 @@
+# Temporary diagnostic: does the scheduled trigger fire at all in this repo?
+# No conditions, no variables, no concurrency — just a cron and an echo.
+name: schedule-probe
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "scheduled trigger fired at $(date -u +%FT%TZ)"
+          echo "event=${{ github.event_name }}"
