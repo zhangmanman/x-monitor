@@ -94,6 +94,26 @@ Seen-post state is committed to a separate `state` branch, so runs never re-push
 branch doubles as the monthly heartbeat that stops GitHub from disabling the schedule after
 60 days of inactivity.
 
+### If the scheduled run never happens
+
+GitHub's `schedule` trigger occasionally never fires for a repository, even though
+`Run workflow` works. Confirm it by checking that no run has
+`event = schedule`. If so, drive the workflow from an external timer instead:
+
+1. Create a fine-grained token at **Settings → Developer settings → Personal access
+   tokens → Fine-grained tokens**: repository access *only this repo*, permission
+   **Actions: Read and write**, short expiry.
+2. Open <https://script.google.com>, create a project, paste
+   [`deploy/apps-script/Code.gs`](deploy/apps-script/Code.gs), set `REPO`, and add the
+   token as a script property named `GITHUB_PAT`.
+3. Run `setupTrigger` once and grant the two permissions it asks for (call an external
+   URL, run when you are not present).
+4. Run `triggerPoll` once — the log should say `dispatch -> HTTP 204`.
+
+Any scheduler that can POST to the dispatch endpoint works; Apps Script is used here
+because it is free and needs no card. Leave the `schedule:` block in place — if GitHub
+starts honouring it, the two simply take turns, and `concurrency` keeps them serialised.
+
 Notes:
 
 - First run only records existing posts and pushes nothing, exactly like `x-monitor run`.
