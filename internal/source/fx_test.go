@@ -47,11 +47,11 @@ func TestFetchParsesFields(t *testing.T) {
 	if len(tw.Media) != 2 || tw.Media[0] != "https://img/1.jpg" {
 		t.Errorf("media = %v", tw.Media)
 	}
-	if tw.ReplyingTo != nil || tw.RepostedBy != nil {
+	if tw.ReplyTo != nil || tw.RepostedBy != nil {
 		t.Errorf("null fields should stay nil: %+v", tw)
 	}
-	if got[1].ReplyingTo == nil || *got[1].ReplyingTo != "someone" {
-		t.Errorf("replying_to = %v", got[1].ReplyingTo)
+	if got[1].ReplyTo == nil || got[1].ReplyTo.ScreenName != "someone" || got[1].ReplyTo.StatusID != "999" {
+		t.Errorf("replying_to = %+v", got[1].ReplyTo)
 	}
 	if got[1].RepostedBy == nil || *got[1].RepostedBy != "reposter" {
 		t.Errorf("reposted_by = %v", got[1].RepostedBy)
@@ -235,5 +235,54 @@ func TestFetchStopsRetryingWhenContextCancelled(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("calls = %d, want 1", calls)
+	}
+}
+
+func TestFetchMarksReplies(t *testing.T) {
+	body := `{"code":200,"results":[
+	  {"id":"1","text":"reply text","author":{"screen_name":"Foo","name":"Foo Bar"},
+	   "replying_to":{"screen_name":"bar","status":"999","url":"https://x.com/bar/status/999"}},
+	  {"id":"2","text":"plain","author":{"screen_name":"Foo","name":"Foo Bar"},"replying_to":null}
+	],"cursor":{"bottom":""}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	got, err := fastSource(srv.URL).Fetch(context.Background(), "foo", 1)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if got[0].ReplyTo == nil {
+		t.Fatal("reply should carry ReplyTo")
+	}
+	if got[0].ReplyTo.ScreenName != "bar" || got[0].ReplyTo.StatusID != "999" {
+		t.Errorf("ReplyTo = %+v", got[0].ReplyTo)
+	}
+	if got[0].ReplyTo.Text != "" {
+		t.Error("parent text is not available in the timeline payload")
+	}
+	if got[1].ReplyTo != nil {
+		t.Error("plain post must not have ReplyTo")
+	}
+}
+
+func TestFetchStatusParsesParent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/2/status/999"; got != want {
+			t.Errorf("path = %q, want %q", got, want)
+		}
+		w.Write([]byte(`{"code":200,"author":{"screen_name":"bar","name":"Bar B"},
+		  "status":{"id":"999","text":"the original post",
+		    "author":{"screen_name":"bar","name":"Bar B"}}}`))
+	}))
+	defer srv.Close()
+
+	got, err := fastSource(srv.URL).FetchStatus(context.Background(), "999")
+	if err != nil {
+		t.Fatalf("FetchStatus: %v", err)
+	}
+	if got.ID != "999" || got.Text != "the original post" || got.AuthorName != "Bar B" {
+		t.Errorf("tweet = %+v", got)
 	}
 }

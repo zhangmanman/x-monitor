@@ -61,7 +61,7 @@ cd x-monitor && make build && ./bin/x-monitor version
 
 | Command | What it does |
 |---|---|
-| `add <name> [--name N]` | Monitor an account (case-insensitive, `@` optional) |
+| `add <name> [--name N] [--replies] [--retweets]` | Monitor an account (case-insensitive, `@` optional) |
 | `remove <name>` | Stop monitoring an account |
 | `list` | Show accounts and channels (webhooks are masked) |
 | `webhook <wecom\|feishu\|generic> <url>` | Configure a delivery channel |
@@ -127,6 +127,11 @@ Notes:
 
 - **First run is silent.** The first time an account is polled, existing posts are recorded
   as already-seen and nothing is pushed. Only posts that appear afterwards are delivered.
+- **Messages show the author's nickname**, falling back to `@handle` when the API does not
+  provide one.
+- **Replies can carry the post they answer.** With replies enabled the message shows the parent
+  post's author and text above the reply, so the conversation reads on its own — one extra
+  request per reply, capped at 20 per cycle, and a failed lookup simply omits it.
 - **Long posts are split, not cut.** WeCom caps a markdown message at 4096 bytes and Feishu
   caps a request at 30 KB, so a longer post becomes several messages marked `(1/3)`, `(2/3)`, …
   Split points prefer paragraph, then line, then sentence boundaries. A post is split into at
@@ -158,9 +163,9 @@ max_pages = 3                            # pages fetched per account per cycle
 
 [[feeds]]
 screen_name = "elonmusk"
-name = "Elon Musk"
+name = "Elon Musk"          # optional; the API's nickname is used when empty
 include_retweets = false
-include_replies = false
+include_replies = false     # true: also deliver replies, with the parent post shown
 
 [notify]
 wecom_webhook = ""
@@ -180,6 +185,7 @@ With `x-monitor webhook generic <url>`, every new post is POSTed as JSON:
   "id": "2127294666638839825",
   "url": "https://x.com/elonmusk/status/2127294666638839825",
   "text": "post text, in full",
+  "reply_to": {"author": "Sam Altman", "handle": "sama", "text": "the post being answered"},
   "created_at": "2026-11-30T06:52:26Z",
   "media": ["https://pbs.twimg.com/media/....jpg"]
 }

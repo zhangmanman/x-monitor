@@ -55,7 +55,8 @@ func TestWecomPayloadAndErrcode(t *testing.T) {
 		t.Errorf("msgtype = %v", got["msgtype"])
 	}
 	content := got["markdown"].(map[string]any)["content"].(string)
-	if !strings.Contains(content, "@openai") || !strings.Contains(content, "hello world") ||
+	if !strings.Contains(content, "OpenAI") || strings.Contains(content, "@openai") ||
+		!strings.Contains(content, "hello world") ||
 		!strings.Contains(content, "https://x.com/openai/status/123") {
 		t.Errorf("content = %q", content)
 	}
@@ -369,5 +370,154 @@ func TestGenericSendsFullTextUnsplit(t *testing.T) {
 	}
 	if got[0]["text"] != long {
 		t.Error("generic payload should carry the full text")
+	}
+}
+
+func replyMessage() Message {
+	m := sample()
+	m.ReplyTo = &Quoted{
+		Author: "Sam Altman",
+		Handle: "sama",
+		Text:   "This is an interesting phenomenon:",
+	}
+	return m
+}
+
+func TestWecomShowsNicknameNotHandle(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer srv.Close()
+
+	if err := NewWecom(srv.URL).Send(context.Background(), sample()); err != nil {
+		t.Fatal(err)
+	}
+	content := got["markdown"].(map[string]any)["content"].(string)
+	if !strings.HasPrefix(content, "**OpenAI**") {
+		t.Errorf("header should use the nickname, got %q", content)
+	}
+	if strings.Contains(content, "@openai") {
+		t.Errorf("header must not fall back to the handle when a nickname exists: %q", content)
+	}
+}
+
+func TestWecomFallsBackToHandleWithoutNickname(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer srv.Close()
+
+	m := sample()
+	m.AuthorName = ""
+	if err := NewWecom(srv.URL).Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	content := got["markdown"].(map[string]any)["content"].(string)
+	if !strings.Contains(content, "@openai") {
+		t.Errorf("without a nickname the handle should show: %q", content)
+	}
+}
+
+func TestWecomReplyShowsParentText(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer srv.Close()
+
+	if err := NewWecom(srv.URL).Send(context.Background(), replyMessage()); err != nil {
+		t.Fatal(err)
+	}
+	content := got["markdown"].(map[string]any)["content"].(string)
+	for _, want := range []string{"回复了", "Sam Altman (@sama)", "This is an interesting phenomenon:", "hello world"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("content missing %q:\n%s", want, content)
+		}
+	}
+	if len(content) > wecomMaxContentBytes {
+		t.Errorf("content is %d bytes, cap %d", len(content), wecomMaxContentBytes)
+	}
+}
+
+func TestWecomReplyStaysUnderCapWithLongParent(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		json.NewDecoder(r.Body).Decode(&payload)
+		b, _ := json.Marshal(payload)
+		bodies = append(bodies, string(b))
+		w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer srv.Close()
+
+	m := replyMessage()
+	m.ReplyTo.Text = strings.Repeat("父帖内容很长。", 100) // ~1200 bytes
+	m.Text = strings.Repeat("回复内容也很长。", 300)
+
+	if err := NewWecom(srv.URL).Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range bodies {
+		var payload map[string]any
+		json.Unmarshal([]byte(b), &payload)
+		content := payload["markdown"].(map[string]any)["content"].(string)
+		if len(content) > wecomMaxContentBytes {
+			t.Errorf("part %d is %d bytes, cap %d", i, len(content), wecomMaxContentBytes)
+		}
+	}
+}
+
+func TestFeishuReplyTitleAndBody(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"code":0}`))
+	}))
+	defer srv.Close()
+
+	if err := NewFeishu(srv.URL).Send(context.Background(), replyMessage()); err != nil {
+		t.Fatal(err)
+	}
+	card := got["card"].(map[string]any)
+	title := card["header"].(map[string]any)["title"].(map[string]any)["content"].(string)
+	if !strings.Contains(title, "OpenAI") || !strings.Contains(title, "回复了") || strings.Contains(title, "@openai ") {
+		t.Errorf("title = %q", title)
+	}
+	raw, _ := json.Marshal(card["elements"])
+	if !strings.Contains(string(raw), "This is an interesting phenomenon:") {
+		t.Errorf("card body should carry the parent text: %s", raw)
+	}
+}
+
+func TestGenericCarriesReplyTo(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	if err := NewGeneric(srv.URL).Send(context.Background(), replyMessage()); err != nil {
+		t.Fatal(err)
+	}
+	rt, ok := got["reply_to"].(map[string]any)
+	if !ok {
+		t.Fatalf("reply_to = %v", got["reply_to"])
+	}
+	if rt["handle"] != "sama" || rt["author"] != "Sam Altman" || rt["text"] != "This is an interesting phenomenon:" {
+		t.Errorf("reply_to = %v", rt)
+	}
+
+	got = nil
+	if err := NewGeneric(srv.URL).Send(context.Background(), sample()); err != nil {
+		t.Fatal(err)
+	}
+	if got["reply_to"] != nil {
+		t.Errorf("a plain post must carry reply_to = null, got %v", got["reply_to"])
 	}
 }

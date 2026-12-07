@@ -34,11 +34,15 @@ func (f *FeishuNotifier) Send(ctx context.Context, m Message) error {
 		parts = []string{""}
 	}
 	for i, body := range parts {
-		title := "@" + m.Account + " 新推文"
+		title := feishuTitle(m)
 		if len(parts) > 1 {
 			title = fmt.Sprintf("%s (%d/%d)", title, i+1, len(parts))
 		}
-		if err := f.sendOne(ctx, m, title, body); err != nil {
+		content := body
+		if i == 0 {
+			content = ReplyBlock(m) + body
+		}
+		if err := f.sendOne(ctx, m, title, content); err != nil {
 			return err
 		}
 		if i < len(parts)-1 {
@@ -46,6 +50,14 @@ func (f *FeishuNotifier) Send(ctx context.Context, m Message) error {
 		}
 	}
 	return nil
+}
+
+// feishuTitle is the card title: the author's nickname, and what they did.
+func feishuTitle(m Message) string {
+	if IsReply(m) {
+		return fmt.Sprintf("%s 回复了 %s", DisplayName(m), QuotedShortName(m.ReplyTo))
+	}
+	return DisplayName(m) + " 新推文"
 }
 
 func (f *FeishuNotifier) sendOne(ctx context.Context, m Message, title, body string) error {

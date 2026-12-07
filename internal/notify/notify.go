@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"path"
 	"strings"
@@ -11,15 +12,79 @@ import (
 	"github.com/zhangmanman/x-monitor/internal/config"
 )
 
+// Quoted is another post shown inside a message: the post being replied to, or
+// the post being quoted.
+type Quoted struct {
+	Author string // display name, may be empty
+	Handle string // screen name, without "@"
+	Text   string
+}
+
 // Message is a normalised post ready for delivery.
 type Message struct {
-	Account    string
-	AuthorName string
+	Account    string // screen name of the monitored account
+	AuthorName string // display name of the monitored account, may be empty
 	ID         string
 	URL        string
 	Text       string
+	ReplyTo    *Quoted
 	CreatedAt  time.Time
 	Media      []string
+}
+
+// DisplayName is the name shown to readers: the nickname when known, otherwise
+// the @handle.
+func DisplayName(m Message) string {
+	if strings.TrimSpace(m.AuthorName) != "" {
+		return m.AuthorName
+	}
+	return "@" + m.Account
+}
+
+// QuotedName is how a referenced post's author is shown.
+func QuotedName(q *Quoted) string {
+	if q == nil {
+		return ""
+	}
+	name := strings.TrimSpace(q.Author)
+	handle := strings.TrimPrefix(strings.TrimSpace(q.Handle), "@")
+	switch {
+	case name != "" && handle != "":
+		return fmt.Sprintf("%s (@%s)", name, handle)
+	case name != "":
+		return name
+	case handle != "":
+		return "@" + handle
+	}
+	return "原帖作者"
+}
+
+// QuotedShortName is the bare name used in a header line, without the handle.
+func QuotedShortName(q *Quoted) string {
+	if q == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(q.Author); name != "" {
+		return name
+	}
+	if handle := strings.TrimPrefix(strings.TrimSpace(q.Handle), "@"); handle != "" {
+		return "@" + handle
+	}
+	return "原帖作者"
+}
+
+// ReplyBlock renders the referenced post, or "" when there is nothing to show.
+// It is plain markdown, which both WeCom and Feishu render.
+func ReplyBlock(m Message) string {
+	if m.ReplyTo == nil || strings.TrimSpace(m.ReplyTo.Text) == "" {
+		return ""
+	}
+	return fmt.Sprintf("**%s 原帖：**\n%s\n\n", QuotedName(m.ReplyTo), m.ReplyTo.Text)
+}
+
+// IsReply reports whether the message carries a referenced post.
+func IsReply(m Message) bool {
+	return m.ReplyTo != nil && strings.TrimSpace(m.ReplyTo.Text) != ""
 }
 
 // Notifier delivers a Message to one channel.

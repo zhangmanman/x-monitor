@@ -20,14 +20,22 @@ func (g *GenericNotifier) Name() string { return "generic" }
 
 // Payload is the JSON body sent to a generic webhook.
 type Payload struct {
-	Source     string   `json:"source"`
-	Account    string   `json:"account"`
-	AuthorName string   `json:"author_name"`
-	ID         string   `json:"id"`
-	URL        string   `json:"url"`
-	Text       string   `json:"text"`
-	CreatedAt  string   `json:"created_at"`
-	Media      []string `json:"media"`
+	Source     string    `json:"source"`
+	Account    string    `json:"account"`
+	AuthorName string    `json:"author_name"`
+	ID         string    `json:"id"`
+	URL        string    `json:"url"`
+	Text       string    `json:"text"`
+	ReplyTo    *ReplyRef `json:"reply_to"`
+	CreatedAt  string    `json:"created_at"`
+	Media      []string  `json:"media"`
+}
+
+// ReplyRef is the post a message answers, when it is a reply.
+type ReplyRef struct {
+	Author string `json:"author"`
+	Handle string `json:"handle"`
+	Text   string `json:"text"`
 }
 
 // Send delivers the raw tweet as JSON.
@@ -47,6 +55,7 @@ func (g *GenericNotifier) Send(ctx context.Context, m Message) error {
 		ID:         m.ID,
 		URL:        m.URL,
 		Text:       m.Text,
+		ReplyTo:    replyRef(m),
 		CreatedAt:  created,
 		Media:      media,
 	}
@@ -54,4 +63,15 @@ func (g *GenericNotifier) Send(ctx context.Context, m Message) error {
 		return fmt.Errorf("generic: %w", err)
 	}
 	return nil
+}
+
+func replyRef(m Message) *ReplyRef {
+	if m.ReplyTo == nil {
+		return nil
+	}
+	return &ReplyRef{
+		Author: m.ReplyTo.Author,
+		Handle: m.ReplyTo.Handle,
+		Text:   m.ReplyTo.Text,
+	}
 }

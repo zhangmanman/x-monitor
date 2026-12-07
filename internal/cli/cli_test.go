@@ -258,3 +258,27 @@ func TestConfigFilePersistedAtXDGPath(t *testing.T) {
 		t.Errorf("config not written to XDG path: %v", err)
 	}
 }
+
+func TestAddSupportsRepliesAndRetweetsFlags(t *testing.T) {
+	isolate(t)
+	if code, _, errb := run(t, "add", "sama", "--replies", "--retweets"); code != 0 {
+		t.Fatalf("add: code=%d err=%q", code, errb)
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Feeds) != 1 {
+		t.Fatalf("feeds = %+v", cfg.Feeds)
+	}
+	if !cfg.Feeds[0].IncludeReplies || !cfg.Feeds[0].IncludeRetweets {
+		t.Errorf("flags not persisted: %+v", cfg.Feeds[0])
+	}
+
+	// re-adding without flags resets them
+	run(t, "add", "sama")
+	cfg, _ = config.Load(config.Path())
+	if cfg.Feeds[0].IncludeReplies || cfg.Feeds[0].IncludeRetweets {
+		t.Errorf("re-add should reset flags: %+v", cfg.Feeds[0])
+	}
+}

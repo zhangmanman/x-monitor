@@ -29,6 +29,12 @@ func NewFxSource(baseURL string) *FxSource {
 	}
 }
 
+// singleResponse is the shape of /2/status/{id}.
+type singleResponse struct {
+	Code   int       `json:"code"`
+	Status *fxResult `json:"status"`
+}
+
 type fxResponse struct {
 	Code    int         `json:"code"`
 	Results *[]fxResult `json:"results"`
@@ -54,6 +60,7 @@ type fxResult struct {
 	// nullable. Only the screen name matters to callers.
 	ReplyingTo *struct {
 		ScreenName string `json:"screen_name"`
+		Status     string `json:"status"`
 	} `json:"replying_to"`
 	RepostedBy *struct {
 		ScreenName string `json:"screen_name"`
@@ -166,7 +173,10 @@ func (r fxResult) toTweet() Tweet {
 		AuthorScreenName: "",
 	}
 	if r.ReplyingTo != nil {
-		t.ReplyingTo = &r.ReplyingTo.ScreenName
+		t.ReplyTo = &ReplyContext{
+			ScreenName: r.ReplyingTo.ScreenName,
+			StatusID:   r.ReplyingTo.Status,
+		}
 	}
 	if r.RepostedBy != nil {
 		t.RepostedBy = &r.RepostedBy.ScreenName
@@ -206,4 +216,60 @@ func head(b []byte, n int) string {
 		return string(b[:n]) + "…"
 	}
 	return string(b)
+}
+
+// FetchStatus fetches one post by id, used to resolve a reply's parent text.
+func (f *FxSource) FetchStatus(ctx context.Context, id string) (Tweet, error) {
+	var lastErr error
+	for attempt := 0; attempt <= len(f.RetryBackoff); attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return Tweet{}, ctx.Err()
+			case <-time.After(f.RetryBackoff[attempt-1]):
+			}
+		}
+		t, err := f.fetchStatusOnce(ctx, id)
+		if err == nil {
+			return t, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return Tweet{}, err
+		}
+	}
+	return Tweet{}, lastErr
+}
+
+func (f *FxSource) fetchStatusOnce(ctx context.Context, id string) (Tweet, error) {
+	u := f.BaseURL + "/2/status/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return Tweet{}, err
+	}
+	req.Header.Set("User-Agent", "x-monitor (+https://github.com/zhangmanman/x-monitor)")
+	req.Header.Set("Accept", "application/json")
+
+	httpResp, err := f.client().Do(req)
+	if err != nil {
+		return Tweet{}, fmt.Errorf("fx: request status %s: %w", id, err)
+	}
+	defer httpResp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, 8<<20))
+	if err != nil {
+		return Tweet{}, fmt.Errorf("fx: read body: %w", err)
+	}
+	if httpResp.StatusCode != http.StatusOK {
+		return Tweet{}, fmt.Errorf("fx: status %s returned HTTP %d: %s", id, httpResp.StatusCode, head(body, 120))
+	}
+
+	var resp singleResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return Tweet{}, fmt.Errorf("fx: decode status: %w", err)
+	}
+	if resp.Code != 200 || resp.Status == nil {
+		return Tweet{}, fmt.Errorf("fx: status %s returned code %d", id, resp.Code)
+	}
+	return resp.Status.toTweet(), nil
 }

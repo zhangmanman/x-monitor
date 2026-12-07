@@ -98,14 +98,22 @@ func hint(w io.Writer) {
 
 func cmdAdd(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		fmt.Fprintln(stderr, "usage: x-monitor add <screen_name> [--name \"Display Name\"]")
+		fmt.Fprintln(stderr, "usage: x-monitor add <screen_name> [--name \"Display Name\"] [--replies] [--retweets]")
 		return exitError
 	}
 	name := ""
+	includeReplies, includeRetweets := false, false
 	for i := 1; i < len(args); i++ {
-		if args[i] == "--name" && i+1 < len(args) {
-			name = args[i+1]
-			i++
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				name = args[i+1]
+				i++
+			}
+		case "--replies":
+			includeReplies = true
+		case "--retweets":
+			includeRetweets = true
 		}
 	}
 	cfg, err := loadConfig()
@@ -113,7 +121,12 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "load config: %v\n", err)
 		return exitError
 	}
-	if err := cfg.AddFeed(config.Feed{ScreenName: args[0], Name: name}); err != nil {
+	if err := cfg.AddFeed(config.Feed{
+		ScreenName:      args[0],
+		Name:            name,
+		IncludeReplies:  includeReplies,
+		IncludeRetweets: includeRetweets,
+	}); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return exitError
 	}

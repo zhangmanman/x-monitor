@@ -1,5 +1,12 @@
 # One X account per line. Lines starting with # are ignored.
 # @ prefix is optional.
+#
+# Optional flags after the name, space separated:
+#   replies    also deliver replies (the message shows the post being answered)
+#   retweets   also deliver retweets
+#
+# Example:  sama replies
+#           elonmusk replies retweets
 elonmusk
 kzg6886
 iiiinvest

@@ -49,9 +49,13 @@ func TestFilterTweets(t *testing.T) {
 	mixed := []source.Tweet{
 		baseTweet("1", "OpenAI"),
 		baseTweet("2", "SomeFan"), // not ours
-		func() source.Tweet { t := baseTweet("3", "OpenAI"); t.ReplyingTo = ptr("someone"); return t }(), // reply
-		func() source.Tweet { t := baseTweet("4", "Other"); t.RepostedBy = ptr("openai"); return t }(),   // our repost of someone else
-		func() source.Tweet { t := baseTweet("5", "Someone"); t.RepostedBy = ptr("fan"); return t }(),    // their repost of us — not ours
+		func() source.Tweet {
+			t := baseTweet("3", "OpenAI")
+			t.ReplyTo = &source.ReplyContext{ScreenName: "someone"}
+			return t
+		}(), // reply
+		func() source.Tweet { t := baseTweet("4", "Other"); t.RepostedBy = ptr("openai"); return t }(), // our repost of someone else
+		func() source.Tweet { t := baseTweet("5", "Someone"); t.RepostedBy = ptr("fan"); return t }(),  // their repost of us — not ours
 	}
 
 	feed := config.Feed{ScreenName: "openai"}
@@ -292,5 +296,154 @@ func TestFilterDropsForeignRepostOfUs(t *testing.T) {
 	feed.IncludeRetweets = true
 	if got := FilterTweets([]source.Tweet{tw}, feed); len(got) != 1 {
 		t.Errorf("include_retweets=true should keep it, got %d", len(got))
+	}
+}
+
+// replySource also answers single-post lookups.
+type replySource struct {
+	tweets  []source.Tweet
+	parents map[string]source.Tweet
+	lookups []string
+	err     error
+}
+
+func (r *replySource) Fetch(context.Context, string, int) ([]source.Tweet, error) {
+	return r.tweets, nil
+}
+
+func (r *replySource) FetchStatus(_ context.Context, id string) (source.Tweet, error) {
+	r.lookups = append(r.lookups, id)
+	if r.err != nil {
+		return source.Tweet{}, r.err
+	}
+	return r.parents[id], nil
+}
+
+func newReplyPoller(t *testing.T, src *replySource, webhookURL string) *Poller {
+	t.Helper()
+	p := newPoller(t, nil, webhookURL)
+	p.Src = src
+	p.Cfg.Feeds = []config.Feed{{ScreenName: "openai", IncludeReplies: true}}
+	p.State.Set("openai", state.FeedState{Initialized: true})
+	return p
+}
+
+func TestReplyParentTextIsAttached(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	parentID := "999"
+	tw := baseTweet("100", "OpenAI")
+	tw.Text = "my reply"
+	tw.ReplyTo = &source.ReplyContext{ScreenName: "sama", StatusID: parentID}
+
+	src := &replySource{
+		tweets: []source.Tweet{tw},
+		parents: map[string]source.Tweet{parentID: {
+			ID: parentID, Text: "the original post", AuthorScreenName: "sama", AuthorName: "Sam Altman",
+		}},
+	}
+	if _, err := newReplyPoller(t, src, srv.URL).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(src.lookups) != 1 || src.lookups[0] != parentID {
+		t.Fatalf("lookups = %v, want [%s]", src.lookups, parentID)
+	}
+	rt, ok := got["reply_to"].(map[string]any)
+	if !ok {
+		t.Fatalf("reply_to missing: %v", got)
+	}
+	if rt["text"] != "the original post" || rt["author"] != "Sam Altman" || rt["handle"] != "sama" {
+		t.Errorf("reply_to = %v", rt)
+	}
+}
+
+func TestReplyLookupFailureStillPushes(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	tw := baseTweet("100", "OpenAI")
+	tw.Text = "my reply"
+	tw.ReplyTo = &source.ReplyContext{ScreenName: "sama", StatusID: "999"}
+
+	src := &replySource{tweets: []source.Tweet{tw}, err: errors.New("upstream down")}
+	st, err := newReplyPoller(t, src, srv.URL).RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("a parent lookup failure must not abort the cycle: %v", err)
+	}
+	if st.Pushed != 1 {
+		t.Errorf("Pushed = %d, want 1", st.Pushed)
+	}
+	if got["reply_to"] != nil {
+		t.Errorf("without parent text reply_to should be null, got %v", got["reply_to"])
+	}
+}
+
+func TestReplyParentTextIsCapped(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	tw := baseTweet("100", "OpenAI")
+	tw.ReplyTo = &source.ReplyContext{ScreenName: "sama", StatusID: "999"}
+	src := &replySource{
+		tweets:  []source.Tweet{tw},
+		parents: map[string]source.Tweet{"999": {Text: strings.Repeat("长", 1000), AuthorScreenName: "sama"}},
+	}
+	if _, err := newReplyPoller(t, src, srv.URL).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := got["reply_to"].(map[string]any)
+	text, _ := rt["text"].(string)
+	if len([]rune(text)) > replyTextLimit {
+		t.Errorf("parent text is %d runes, cap %d", len([]rune(text)), replyTextLimit)
+	}
+}
+
+func TestNonReplyDoesNotLookUpParent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+
+	src := &replySource{tweets: []source.Tweet{baseTweet("100", "OpenAI")}}
+	if _, err := newReplyPoller(t, src, srv.URL).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.lookups) != 0 {
+		t.Errorf("a plain post must not trigger a lookup, got %v", src.lookups)
+	}
+}
+
+func TestDisplayNameComesFromAPI(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	tw := baseTweet("100", "OpenAI")
+	tw.AuthorName = "OpenAI"
+	p := newPoller(t, nil, srv.URL)
+	p.Src = &fakeSource{tweets: map[string][]source.Tweet{"openai": {tw}}}
+	p.Cfg.Feeds = []config.Feed{{ScreenName: "openai"}} // no --name configured
+	p.State.Set("openai", state.FeedState{Initialized: true})
+
+	if _, err := p.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got["author_name"] != "OpenAI" {
+		t.Errorf("author_name = %v, want the nickname from the API", got["author_name"])
 	}
 }

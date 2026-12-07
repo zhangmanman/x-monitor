@@ -13,6 +13,13 @@ import (
 	"github.com/zhangmanman/x-monitor/internal/state"
 )
 
+const (
+	// maxReplyLookups bounds the extra parent-post requests one cycle may make.
+	maxReplyLookups = 20
+	// replyTextLimit caps how much of the parent post is shown, in runes.
+	replyTextLimit = 280
+)
+
 // Stats summarises one RunOnce cycle.
 type Stats struct {
 	Pushed      int
@@ -68,7 +75,7 @@ func FilterTweets(tweets []source.Tweet, feed config.Feed) []source.Tweet {
 		if t.RepostedBy != nil && !feed.IncludeRetweets {
 			continue
 		}
-		if t.ReplyingTo != nil && !feed.IncludeReplies {
+		if t.ReplyTo != nil && !feed.IncludeReplies {
 			continue
 		}
 		out = append(out, t)
@@ -106,22 +113,32 @@ func (p *Poller) RunOnce(ctx context.Context) (Stats, error) {
 		}
 
 		// Oldest first so a burst arrives in reading order.
+		lookups := maxReplyLookups
 		for i := len(tweets) - 1; i >= 0; i-- {
 			t := tweets[i]
 			if t.ID == "" || p.State.Seen(key, t.ID) {
 				st.Skipped++
 				continue
 			}
+			p.enrichReply(ctx, &t, &lookups)
+
 			// The full text travels to the notifier, which splits it across as
 			// many messages as its channel allows.
 			msg := notify.Message{
 				Account:    key,
-				AuthorName: firstNonEmpty(feed.Name, t.AuthorName),
+				AuthorName: displayName(feed, t),
 				ID:         t.ID,
 				URL:        t.URL,
 				Text:       t.Text,
 				CreatedAt:  t.CreatedAt,
 				Media:      t.Media,
+			}
+			if t.ReplyTo != nil && t.ReplyTo.Text != "" {
+				msg.ReplyTo = &notify.Quoted{
+					Author: t.ReplyTo.AuthorName,
+					Handle: t.ReplyTo.ScreenName,
+					Text:   t.ReplyTo.Text,
+				}
 			}
 			ok, errs := notify.SendAll(ctx, p.Notifiers, msg)
 			if !ok {
@@ -140,6 +157,57 @@ func (p *Poller) RunOnce(ctx context.Context) (Stats, error) {
 		}
 	}
 	return st, nil
+}
+
+// enrichReply fills in the author and text of the post a tweet answers. The
+// timeline payload only carries the parent's id, so this costs one request per
+// reply, capped per cycle. A failure leaves the reference empty: the reply is
+// still delivered, just without its parent's text.
+func (p *Poller) enrichReply(ctx context.Context, t *source.Tweet, budget *int) {
+	if t.ReplyTo == nil || t.ReplyTo.Text != "" || t.ReplyTo.StatusID == "" {
+		return
+	}
+	if *budget <= 0 {
+		return
+	}
+	sf, ok := p.Src.(source.SingleFetcher)
+	if !ok {
+		return
+	}
+	*budget--
+	parent, err := sf.FetchStatus(ctx, t.ReplyTo.StatusID)
+	if err != nil {
+		p.logger().Printf("reply parent %s unavailable: %v", t.ReplyTo.StatusID, err)
+		return
+	}
+	if t.ReplyTo.ScreenName == "" {
+		t.ReplyTo.ScreenName = parent.AuthorScreenName
+	}
+	t.ReplyTo.AuthorName = parent.AuthorName
+	t.ReplyTo.Text = ellipsis(parent.Text, replyTextLimit)
+}
+
+// displayName is the nickname to show: the configured name, then the post
+// author's name when the account wrote it, then nothing (the handle is used).
+func displayName(feed config.Feed, t source.Tweet) string {
+	if feed.Name != "" {
+		return feed.Name
+	}
+	if strings.EqualFold(t.AuthorScreenName, feed.ScreenName) {
+		return t.AuthorName
+	}
+	return ""
+}
+
+func ellipsis(s string, limit int) string {
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	if limit < 1 {
+		return ""
+	}
+	return string(r[:limit-1]) + "…"
 }
 
 func mustGet(s *state.Store, key string) state.FeedState {
