@@ -15,9 +15,6 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	if cfg.IntervalSeconds != DefaultIntervalSeconds {
 		t.Errorf("interval = %d, want %d", cfg.IntervalSeconds, DefaultIntervalSeconds)
 	}
-	if cfg.MaxTextLen != DefaultMaxTextLen {
-		t.Errorf("max_text_len = %d, want %d", cfg.MaxTextLen, DefaultMaxTextLen)
-	}
 	if cfg.PushIntervalMS != DefaultPushIntervalMS {
 		t.Errorf("push_interval_ms = %d, want %d", cfg.PushIntervalMS, DefaultPushIntervalMS)
 	}
@@ -42,8 +39,8 @@ func TestLoadPartialFileKeepsDefaultsForOmitted(t *testing.T) {
 	if cfg.IntervalSeconds != 60 {
 		t.Errorf("interval = %d, want 60", cfg.IntervalSeconds)
 	}
-	if cfg.MaxTextLen != DefaultMaxTextLen {
-		t.Errorf("max_text_len should keep default, got %d", cfg.MaxTextLen)
+	if cfg.PushIntervalMS != DefaultPushIntervalMS {
+		t.Errorf("push_interval_ms should keep default, got %d", cfg.PushIntervalMS)
 	}
 }
 

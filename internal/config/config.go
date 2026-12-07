@@ -13,7 +13,6 @@ import (
 // Default values applied when the config file omits a field.
 const (
 	DefaultIntervalSeconds = 1800
-	DefaultMaxTextLen      = 600
 	DefaultPushIntervalMS  = 4000
 	DefaultBaseURL         = "https://api.fxtwitter.com"
 	DefaultMaxPages        = 3
@@ -44,7 +43,6 @@ type NotifyConfig struct {
 // Config is the root configuration.
 type Config struct {
 	IntervalSeconds int          `toml:"interval_seconds"`
-	MaxTextLen      int          `toml:"max_text_len"`
 	PushIntervalMS  int          `toml:"push_interval_ms"`
 	Source          SourceConfig `toml:"source"`
 	Feeds           []Feed       `toml:"feeds"`
@@ -55,7 +53,6 @@ type Config struct {
 func Default() *Config {
 	return &Config{
 		IntervalSeconds: DefaultIntervalSeconds,
-		MaxTextLen:      DefaultMaxTextLen,
 		PushIntervalMS:  DefaultPushIntervalMS,
 		Source: SourceConfig{
 			BaseURL:  DefaultBaseURL,

@@ -128,6 +128,7 @@ script.google.com → 项目「x-monitor cron」→ **触发器** → 点铅笔�
 | Actions 运行失败，日志 `No webhook secret set` | Secret 被删 | 重设 `WECOM_WEBHOOK` |
 | Actions 运行成功但 `pushed 0, skipped N` | 没有新推文，或全部已在 state 里 | 正常 |
 | 日志里大量 `fetch failed ... HTTP 404` | FxTwitter 常态抖动（同一秒内 200/404 交替） | 正常，0.1.2 起每条已重试 3 次；持续数小时才需要排查 |
+| 一条推文收到多条 `(1/3)` `(2/3)` 消息 | 正常：长推文超过渠道单条上限被拆分 | 无需处理，正文完整；超过 10 条的部分会指向原文 |
 | 推送重复 | 本机和云端同时在跑 | 只保留一个：`brew services stop xmonitor` 或删 `XMONITOR_POLL` |
 | 新加减的账号一直没消息 | 该账号首次运行只记录不推送 | 等它发下一条；或临时删 state 里对应条目 |
 | 想看某次具体推了什么 | — | `gh run view <id> --log \| grep pushed` |

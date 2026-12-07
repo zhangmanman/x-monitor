@@ -112,16 +112,16 @@ func (p *Poller) RunOnce(ctx context.Context) (Stats, error) {
 				st.Skipped++
 				continue
 			}
-			text, cut := notify.Truncate(t.Text, p.Cfg.MaxTextLen)
+			// The full text travels to the notifier, which splits it across as
+			// many messages as its channel allows.
 			msg := notify.Message{
-				Account:       key,
-				AuthorName:    firstNonEmpty(feed.Name, t.AuthorName),
-				ID:            t.ID,
-				URL:           t.URL,
-				Text:          text,
-				TextTruncated: cut,
-				CreatedAt:     t.CreatedAt,
-				Media:         t.Media,
+				Account:    key,
+				AuthorName: firstNonEmpty(feed.Name, t.AuthorName),
+				ID:         t.ID,
+				URL:        t.URL,
+				Text:       t.Text,
+				CreatedAt:  t.CreatedAt,
+				Media:      t.Media,
 			}
 			ok, errs := notify.SendAll(ctx, p.Notifiers, msg)
 			if !ok {

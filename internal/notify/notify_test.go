@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhangmanman/x-monitor/internal/config"
 )
@@ -20,24 +21,6 @@ func sample() Message {
 		URL:        "https://x.com/openai/status/123",
 		Text:       "hello world",
 		CreatedAt:  time.Date(2026, 11, 30, 6, 52, 26, 0, time.UTC),
-	}
-}
-
-func TestTruncate(t *testing.T) {
-	if got, cut := Truncate("short", 10); got != "short" || cut {
-		t.Errorf("Truncate(short) = %q,%v", got, cut)
-	}
-	got, cut := Truncate("abcdefghij", 5)
-	if !cut {
-		t.Error("want truncation reported")
-	}
-	if got != "abcd…" {
-		t.Errorf("got %q", got)
-	}
-	// rune-aware: a 3-rune Chinese string cut at 2 keeps 1 rune + ellipsis
-	got, _ = Truncate("中文测试", 3)
-	if got != "中文…" {
-		t.Errorf("rune truncation got %q", got)
 	}
 }
 
@@ -135,14 +118,13 @@ func TestGenericPayloadContract(t *testing.T) {
 	defer srv.Close()
 
 	m := sample()
-	m.TextTruncated = true
 	if err := NewGeneric(srv.URL).Send(context.Background(), m); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	for k, want := range map[string]any{
 		"source": "x-monitor", "account": "openai", "author_name": "OpenAI",
 		"id": "123", "url": "https://x.com/openai/status/123",
-		"text": "hello world", "text_truncated": true,
+		"text":       "hello world",
 		"created_at": "2026-11-30T06:52:26Z",
 	} {
 		if got[k] != want {
@@ -241,5 +223,151 @@ func TestBodyTextVideoWithQuery(t *testing.T) {
 	m.Media = []string{"https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/x.mp4?tag=12"}
 	if got := BodyText(m); got != "[视频]" {
 		t.Errorf("BodyText = %q, want [视频]", got)
+	}
+}
+
+func TestSplitTextShortIsSinglePart(t *testing.T) {
+	got := SplitText("hello", 100, 5)
+	if len(got) != 1 || got[0] != "hello" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSplitTextRespectsByteLimit(t *testing.T) {
+	text := strings.Repeat("这是一条很长的推文内容。", 300) // ~3000 runes, ~9000 bytes
+	parts := SplitText(text, 1000, 20)
+	if len(parts) < 2 {
+		t.Fatalf("expected multiple parts, got %d", len(parts))
+	}
+	for i, p := range parts {
+		if len(p) > 1000 {
+			t.Errorf("part %d is %d bytes, limit 1000", i, len(p))
+		}
+		if !utf8.ValidString(p) {
+			t.Errorf("part %d is not valid UTF-8", i)
+		}
+	}
+	// nothing lost: joined content equals the original once whitespace is normalised
+	joined := strings.Join(parts, "")
+	norm := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	if norm(joined) != norm(text) {
+		t.Errorf("content lost in split: got %d runes, want %d", len([]rune(norm(joined))), len([]rune(norm(text))))
+	}
+}
+
+func TestSplitTextPrefersParagraphBreak(t *testing.T) {
+	para1 := strings.Repeat("一", 30) // 90 bytes
+	para2 := strings.Repeat("二", 40) // 120 bytes
+	text := para1 + "\n\n" + para2
+
+	parts := SplitText(text, 130, 10)
+	if len(parts) != 2 {
+		t.Fatalf("expected 2 parts, got %d: %q", len(parts), parts)
+	}
+	if strings.TrimSpace(parts[0]) != para1 {
+		t.Errorf("first part should be the first paragraph, got %q", parts[0])
+	}
+	if parts[1] != para2 {
+		t.Errorf("second part should be the second paragraph, got %q", parts[1])
+	}
+}
+
+func TestSplitTextMaxPartsMarksTruncation(t *testing.T) {
+	text := strings.Repeat("内容内容内容内容。", 500)
+	parts := SplitText(text, 200, 3)
+	if len(parts) != 3 {
+		t.Fatalf("expected 3 parts, got %d", len(parts))
+	}
+	if !strings.Contains(parts[len(parts)-1], "原文") {
+		t.Errorf("last part should point at the original post: %q", parts[len(parts)-1])
+	}
+	for i, p := range parts {
+		if len(p) > 200 {
+			t.Errorf("part %d is %d bytes, limit 200", i, len(p))
+		}
+	}
+}
+
+func TestWecomSplitsLongTextIntoMultipleMessages(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		json.NewDecoder(r.Body).Decode(&payload)
+		body, _ := json.Marshal(payload)
+		bodies = append(bodies, string(body))
+		w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer srv.Close()
+
+	m := sample()
+	m.Text = strings.Repeat("很长的一段中文推文，需要被拆成多条消息发送。", 200)
+	if err := NewWecom(srv.URL).Send(context.Background(), m); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(bodies) < 2 {
+		t.Fatalf("expected several messages, got %d", len(bodies))
+	}
+	for i, b := range bodies {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(b), &payload); err != nil {
+			t.Fatal(err)
+		}
+		content := payload["markdown"].(map[string]any)["content"].(string)
+		if len(content) > wecomMaxContentBytes {
+			t.Errorf("message %d content is %d bytes, WeCom allows %d", i, len(content), wecomMaxContentBytes)
+		}
+	}
+	if !strings.Contains(bodies[0], "1/") {
+		t.Errorf("first message should carry a part marker: %s", bodies[0][:80])
+	}
+}
+
+func TestFeishuSplitsLongTextIntoMultipleMessages(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		json.NewDecoder(r.Body).Decode(&payload)
+		b, _ := json.Marshal(payload)
+		bodies = append(bodies, string(b))
+		w.Write([]byte(`{"code":0}`))
+	}))
+	defer srv.Close()
+
+	m := sample()
+	m.Text = strings.Repeat("很长的一段中文推文，需要被拆成多条消息发送。", 400)
+	if err := NewFeishu(srv.URL).Send(context.Background(), m); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(bodies) < 2 {
+		t.Fatalf("expected several messages, got %d", len(bodies))
+	}
+	for i, b := range bodies {
+		if len(b) > feishuMaxBodyBytes {
+			t.Errorf("message %d body is %d bytes, limit %d", i, len(b), feishuMaxBodyBytes)
+		}
+	}
+}
+
+func TestGenericSendsFullTextUnsplit(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		got = append(got, m)
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	long := strings.Repeat("很长的一段中文推文。", 500)
+	m := sample()
+	m.Text = long
+	if err := NewGeneric(srv.URL).Send(context.Background(), m); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("generic webhook must send exactly one request, got %d", len(got))
+	}
+	if got[0]["text"] != long {
+		t.Error("generic payload should carry the full text")
 	}
 }

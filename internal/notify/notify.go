@@ -6,20 +6,20 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhangmanman/x-monitor/internal/config"
 )
 
 // Message is a normalised post ready for delivery.
 type Message struct {
-	Account       string
-	AuthorName    string
-	ID            string
-	URL           string
-	Text          string
-	TextTruncated bool
-	CreatedAt     time.Time
-	Media         []string
+	Account    string
+	AuthorName string
+	ID         string
+	URL        string
+	Text       string
+	CreatedAt  time.Time
+	Media      []string
 }
 
 // Notifier delivers a Message to one channel.
@@ -57,20 +57,83 @@ func SendAll(ctx context.Context, ns []Notifier, m Message) (ok bool, errs map[s
 	return ok, errs
 }
 
-// Truncate cuts s to at most limit runes and reports whether it changed.
-// The cut is marked with an ellipsis.
-func Truncate(s string, limit int) (string, bool) {
+const (
+	// MaxParts bounds how many messages one post may become. Posts longer than
+	// this are cut and the final part points at the original.
+	MaxParts = 10
+
+	// truncatedMarker ends the last part when MaxParts is reached.
+	truncatedMarker = "…（内容过长，其余请查看原文）"
+
+	// partDelay spaces consecutive parts of the same post so a long post does
+	// not burn through a channel's per-minute limit.
+	partDelay = 500 * time.Millisecond
+)
+
+// splitSeps are the boundaries SplitText prefers, most desirable first.
+var splitSeps = []string{
+	"\n\n", "\n", "。", "！", "？", "；", ". ", "! ", "? ", "; ", "，", ", ", " ",
+}
+
+// SplitText cuts s into parts of at most limit bytes each, preferring paragraph,
+// then line, then sentence, then clause boundaries, and never splitting a rune.
+// At most maxParts parts are returned; when content remains, the last part ends
+// with a marker telling the reader to open the original post.
+func SplitText(s string, limit, maxParts int) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	if limit < 128 {
+		limit = 128
+	}
+	if maxParts < 1 {
+		maxParts = 1
+	}
+
+	var parts []string
+	rest := s
+	for {
+		if len(rest) <= limit {
+			return append(parts, rest)
+		}
+		if len(parts) == maxParts-1 {
+			cut := cutAt(rest, limit-len(truncatedMarker))
+			return append(parts, cut+truncatedMarker)
+		}
+		cut := cutAt(rest, limit)
+		parts = append(parts, cut)
+		rest = strings.TrimSpace(rest[len(cut):])
+		if rest == "" {
+			return parts
+		}
+	}
+}
+
+// cutAt returns the longest natural prefix of s that is at most limit bytes and
+// ends on a rune boundary.
+func cutAt(s string, limit int) string {
 	if limit <= 0 {
-		return s, false
+		limit = 128
 	}
-	r := []rune(s)
-	if len(r) <= limit {
-		return s, false
+	if len(s) <= limit {
+		return s
 	}
-	if limit == 1 {
-		return "…", true
+	i := limit
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
 	}
-	return string(r[:limit-1]) + "…", true
+	if i == 0 {
+		i = limit
+	}
+	head := s[:i]
+	minKeep := i * 3 / 5
+	for _, sep := range splitSeps {
+		if j := strings.LastIndex(head, sep); j >= minKeep {
+			return strings.TrimRight(s[:j+len(sep)], " \t")
+		}
+	}
+	return strings.TrimRight(head, " \t\n")
 }
 
 // BodyText returns the text to show, substituting a placeholder for

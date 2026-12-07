@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -84,7 +85,6 @@ func newPoller(t *testing.T, tweets map[string][]source.Tweet, webhookURL string
 	dir := t.TempDir()
 	return &Poller{
 		Cfg: &config.Config{
-			MaxTextLen:     600,
 			PushIntervalMS: 0,
 			Source:         config.SourceConfig{MaxPages: 1},
 			Feeds:          []config.Feed{{ScreenName: "openai", Name: "OpenAI"}},
@@ -237,7 +237,7 @@ func TestPushesOldestFirst(t *testing.T) {
 	}
 }
 
-func TestTruncationAppliedToMessage(t *testing.T) {
+func TestFullTextReachesNotifier(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&got)
@@ -246,17 +246,17 @@ func TestTruncationAppliedToMessage(t *testing.T) {
 	defer srv.Close()
 
 	p := newPoller(t, nil, srv.URL)
-	p.Cfg.MaxTextLen = 5
+	long := strings.Repeat("很长的一段推文。", 40)
 	tw := baseTweet("1", "OpenAI")
-	tw.Text = "this is a long post"
+	tw.Text = long
 	p.Src = &fakeSource{tweets: map[string][]source.Tweet{"openai": {tw}}}
 	p.State.Set("openai", state.FeedState{Initialized: true})
 
 	if _, err := p.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got["text"] != "this…" || got["text_truncated"] != true {
-		t.Errorf("payload = %v", got)
+	if got["text"] != long {
+		t.Errorf("the poller must not truncate: got %d bytes, want %d", len(got["text"].(string)), len(long))
 	}
 }
 

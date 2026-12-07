@@ -127,6 +127,11 @@ Notes:
 
 - **First run is silent.** The first time an account is polled, existing posts are recorded
   as already-seen and nothing is pushed. Only posts that appear afterwards are delivered.
+- **Long posts are split, not cut.** WeCom caps a markdown message at 4096 bytes and Feishu
+  caps a request at 30 KB, so a longer post becomes several messages marked `(1/3)`, `(2/3)`, …
+  Split points prefer paragraph, then line, then sentence boundaries. A post is split into at
+  most 10 messages; anything beyond that ends with a pointer to the original. The generic
+  webhook always receives the full text in one request.
 - **New posts are pushed oldest-first**, one message per post, spaced 4 s apart by default.
 - **A failed push is retried.** A post is only marked as seen after at least one channel
   accepted it.
@@ -145,7 +150,6 @@ commands above — you normally never edit them by hand.
 
 ```toml
 interval_seconds = 1800   # polling interval
-max_text_len = 600        # truncate post text beyond this many runes
 push_interval_ms = 4000   # spacing between pushes (WeCom allows 20/min)
 
 [source]
@@ -175,8 +179,7 @@ With `x-monitor webhook generic <url>`, every new post is POSTed as JSON:
   "author_name": "Elon Musk",
   "id": "2127294666638839825",
   "url": "https://x.com/elonmusk/status/2127294666638839825",
-  "text": "post text, truncated to max_text_len",
-  "text_truncated": false,
+  "text": "post text, in full",
   "created_at": "2026-11-30T06:52:26Z",
   "media": ["https://pbs.twimg.com/media/....jpg"]
 }
