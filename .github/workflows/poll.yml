@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XMONITOR_VERSION: "0.1.2"
+  XMONITOR_VERSION: "0.1.3"
   XDG_CONFIG_HOME: ${{ github.workspace }}/.cfg
   XDG_STATE_HOME: ${{ github.workspace }}/.st
 
