@@ -16,6 +16,12 @@ import (
 	"github.com/zhangmanman/x-monitor/internal/source"
 )
 
+// TestMain removes the inter-account delay so the suite stays fast.
+func TestMain(m *testing.M) {
+	feedDelay = 0
+	m.Run()
+}
+
 // isolate points XDG dirs at temp dirs and returns them.
 func isolate(t *testing.T) (cfgDir, stDir string) {
 	t.Helper()

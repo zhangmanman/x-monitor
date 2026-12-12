@@ -15,10 +15,15 @@ import (
 
 const (
 	// maxReplyLookups bounds the extra parent-post requests one cycle may make.
-	maxReplyLookups = 20
+	// The upstream API throttles a single IP hard, so keep this small.
+	maxReplyLookups = 5
 	// replyTextLimit caps how much of the parent post is shown, in runes.
 	replyTextLimit = 280
 )
+
+// DefaultFeedDelay spaces consecutive accounts so one cycle does not arrive as
+// a burst at the API, which throttles a single IP hard.
+const DefaultFeedDelay = 3 * time.Second
 
 // Stats summarises one RunOnce cycle.
 type Stats struct {
@@ -39,6 +44,8 @@ type Poller struct {
 	Logger    *log.Logger
 	// Sleep is injectable so tests need not wait real intervals.
 	Sleep func(time.Duration)
+	// FeedDelay waits between accounts; zero means no wait.
+	FeedDelay time.Duration
 }
 
 func (p *Poller) sleep(d time.Duration) {
@@ -86,7 +93,14 @@ func FilterTweets(tweets []source.Tweet, feed config.Feed) []source.Tweet {
 // RunOnce polls every configured feed and delivers new posts.
 func (p *Poller) RunOnce(ctx context.Context) (Stats, error) {
 	var st Stats
-	for _, feed := range p.Cfg.Feeds {
+	for i, feed := range p.Cfg.Feeds {
+		if i > 0 && p.FeedDelay > 0 {
+			select {
+			case <-ctx.Done():
+				return st, ctx.Err()
+			case <-time.After(p.FeedDelay):
+			}
+		}
 		tweets, err := p.Src.Fetch(ctx, feed.ScreenName, p.Cfg.Source.MaxPages)
 		if err != nil {
 			st.FetchFailed++

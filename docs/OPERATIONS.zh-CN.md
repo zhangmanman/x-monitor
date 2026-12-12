@@ -133,7 +133,8 @@ script.google.com → 项目「x-monitor cron」→ **触发器** → 点铅笔�
 | Apps Script 日志 `HTTP 404` | 仓库改名、`poll.yml` 改名、`REPO` 常量写错 | 检查 `Code.gs` 顶部的 `REPO`/`WORKFLOW` |
 | Actions 运行失败，日志 `No webhook secret set` | Secret 被删 | 重设 `WECOM_WEBHOOK` |
 | Actions 运行成功但 `pushed 0, skipped N` | 没有新推文，或全部已在 state 里 | 正常 |
-| 日志里大量 `fetch failed ... HTTP 404` | FxTwitter 常态抖动（同一秒内 200/404 交替） | 正常，0.1.2 起每条已重试 3 次；持续数小时才需要排查 |
+| 日志里大量 `fetch failed ... HTTP 404` | FxTwitter 常态抖动（同一秒内 200/404 交替） | 正常，会自动重试；持续数小时才需要排查 |
+| 突然所有账号都 `HTTP 500` | 这个出口 IP 被 FxTwitter 限流了（它用 500 而不是 429 表示过载） | 停 30 分钟别请求，把 `source.max_pages` 降到 1，不要再连着手动 `health` + `once` |
 | 一条推文收到多条 `(1/3)` `(2/3)` 消息 | 正常：长推文超过渠道单条上限被拆分 | 无需处理，正文完整；超过 10 条的部分会指向原文 |
 | 回复消息里没有「原帖」内容 | 取被回复帖子的请求失败（每轮最多 20 次） | 正常降级，下一次会带上；持续发生看 Actions 日志里的 `reply parent ... unavailable` |
 | 推送重复 | 本机和云端同时在跑 | 只保留一个：`brew services stop xmonitor` 或删 `XMONITOR_POLL` |

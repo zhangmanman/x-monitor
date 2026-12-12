@@ -208,6 +208,7 @@ n8n, or your own service.
 | Symptom | Fix |
 |---|---|
 | `health` prints FAIL | FxTwitter unreachable from your network; try `curl https://api.fxtwitter.com/OpenAI` or point `base_url` at a mirror |
+| Runs that were fine suddenly print `HTTP 500` for every account | The API is throttling this IP. It answers 500 rather than 429 when overloaded. Stop for ~30 minutes, set `max_pages = 1`, and avoid running `health` and `once` back to back |
 | `health` prints `0 posts` | The account is empty, protected, or renamed |
 | Nothing arrives | `x-monitor test` — if the test message fails, the webhook is wrong |
 | WeCom `errcode 93000` | Invalid webhook key, or the bot was removed from the group |

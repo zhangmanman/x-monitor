@@ -286,6 +286,9 @@ func filterNotifiers(ns []notify.Notifier, name string) []notify.Notifier {
 	return out
 }
 
+// feedDelay spaces accounts in a real run; tests set it to zero.
+var feedDelay = poller.DefaultFeedDelay
+
 // buildPoller assembles a poller from config, wiring state and channels.
 func buildPoller(cfg *config.Config, st *state.Store) *poller.Poller {
 	return &poller.Poller{
@@ -294,6 +297,7 @@ func buildPoller(cfg *config.Config, st *state.Store) *poller.Poller {
 		State:     st,
 		StatePath: state.Path(),
 		Notifiers: notify.Build(cfg.Notify),
+		FeedDelay: feedDelay,
 	}
 }
 

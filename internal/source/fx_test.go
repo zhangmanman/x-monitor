@@ -286,3 +286,45 @@ func TestFetchStatusParsesParent(t *testing.T) {
 		t.Errorf("tweet = %+v", got)
 	}
 }
+
+func TestServerErrorsAreNotRetried(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"code":500,"results":[]}`))
+	}))
+	defer srv.Close()
+
+	s := NewFxSource(srv.URL)
+	s.RetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	if _, err := s.Fetch(context.Background(), "x", 1); err == nil {
+		t.Fatal("want an error")
+	}
+	if calls != 1 {
+		t.Errorf("HTTP 500 must not be retried (it burns the rate limit); calls = %d", calls)
+	}
+}
+
+func TestUnavailableIsRetried(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{"code":200,"results":[{"id":"1"}],"cursor":{"bottom":""}}`))
+	}))
+	defer srv.Close()
+
+	s := NewFxSource(srv.URL)
+	s.RetryBackoff = []time.Duration{time.Millisecond}
+	got, err := s.Fetch(context.Background(), "x", 1)
+	if err != nil {
+		t.Fatalf("503 should be retried: %v", err)
+	}
+	if calls != 2 || len(got) != 1 {
+		t.Errorf("calls = %d, tweets = %d", calls, len(got))
+	}
+}

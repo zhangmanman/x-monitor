@@ -3,12 +3,38 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"time"
 )
+
+// httpError is a non-2xx answer from the API. Retry only when the status
+// suggests a transient problem: 500 and 429 mean it is overloaded or throttling
+// us, and retrying immediately only burns more of the allowance.
+type httpError struct {
+	ScreenName string
+	Status     int
+	Body       string
+}
+
+func (e *httpError) Error() string {
+	return fmt.Sprintf("fx: %s returned HTTP %d: %s", e.ScreenName, e.Status, e.Body)
+}
+
+func (e *httpError) retryable() bool {
+	switch e.Status {
+	// 404 is what this API answers when its own upstream fetch hiccups, which
+	// is intermittent and worth one more try.
+	case http.StatusNotFound, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	// 500 means it is overloaded or throttling this IP; 429 is explicit.
+	// Retrying either only burns more allowance.
+	return false
+}
 
 // FxSource reads posts from a FxTwitter-compatible API.
 type FxSource struct {
@@ -114,7 +140,7 @@ func (f *FxSource) fetchPage(ctx context.Context, screenName, cursor string) (*f
 			return resp, nil
 		}
 		lastErr = err
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !retryable(err) {
 			return nil, err
 		}
 	}
@@ -144,7 +170,7 @@ func (f *FxSource) fetchPageOnce(ctx context.Context, screenName, cursor string)
 		return nil, fmt.Errorf("fx: read body: %w", err)
 	}
 	if httpResp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fx: %s returned HTTP %d: %s", screenName, httpResp.StatusCode, head(body, 120))
+		return nil, &httpError{ScreenName: screenName, Status: httpResp.StatusCode, Body: head(body, 120)}
 	}
 
 	var resp fxResponse
@@ -234,7 +260,7 @@ func (f *FxSource) FetchStatus(ctx context.Context, id string) (Tweet, error) {
 			return t, nil
 		}
 		lastErr = err
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !retryable(err) {
 			return Tweet{}, err
 		}
 	}
@@ -272,4 +298,14 @@ func (f *FxSource) fetchStatusOnce(ctx context.Context, id string) (Tweet, error
 		return Tweet{}, fmt.Errorf("fx: status %s returned code %d", id, resp.Code)
 	}
 	return resp.Status.toTweet(), nil
+}
+
+// retryable reports whether err is worth another attempt.
+func retryable(err error) bool {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.retryable()
+	}
+	// transport-level failures (timeouts, connection resets) are worth retrying
+	return true
 }
