@@ -94,7 +94,7 @@ Seen-post state is committed to a separate `state` branch, so runs never re-push
 branch doubles as the monthly heartbeat that stops GitHub from disabling the schedule after
 60 days of inactivity.
 
-> 中文运维手册（定时器、token 轮换、排障）：[docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md)
+> 中文文档：[运维手册](docs/OPERATIONS.zh-CN.md)
 
 ### If the scheduled run never happens
 

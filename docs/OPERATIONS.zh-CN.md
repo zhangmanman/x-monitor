@@ -152,7 +152,96 @@ script.google.com → 项目「x-monitor cron」→ **触发器** → 点铅笔�
 
 全部为 0 成本。唯一需要关注的是 token 的有效期。
 
-## 七、如果要换回本机运行
+## 七、部署到自己的服务器（当前采用）
+
+GitHub Actions 那套已弃用，现在跑在 Oracle 免费机器上。对方的限流是按**出口 IP** 算的，
+所以一台机器不要同时开多个实例。
+
+### 机器
+
+| 角色 | 规格 | 系统 |
+|---|---|---|
+| 主 | 2 核 / 1GB / x86_64 | Ubuntu 24.04 |
+| 备用 | 同上 | 同上 |
+
+登录：`ssh -i <你的私钥> ubuntu@<服务器公网 IP>`（用户名是 `ubuntu`，不是 `opc`）
+
+> 具体 IP 与密钥路径不写进仓库。
+
+### 部署步骤（换机器时重做）
+
+```bash
+# 1. 装二进制
+curl -fsSL -o /tmp/xm.tgz https://github.com/zhangmanman/x-monitor/releases/download/v0.1.5/x-monitor_0.1.5_linux_amd64.tar.gz
+tar xzf /tmp/xm.tgz -C /tmp && sudo install -m755 /tmp/x-monitor /usr/local/bin/
+
+# 2. 配置（必须用 ubuntu 用户执行，配置写在它的 home 下）
+x-monitor webhook wecom "https://qyapi.weixin.qq.com/..."
+for a in elonmusk kzg6886 iiiinvest WallStreet0Name; do x-monitor add "$a" --replies; done
+
+# 3. 关键参数：每轮每账号只取 1 页，间隔 15 分钟
+sed -i 's/^interval_seconds = .*/interval_seconds = 900/' ~/.config/x-monitor/config.toml
+sed -i 's/^  max_pages = .*/  max_pages = 1/' ~/.config/x-monitor/config.toml
+
+# 4. 首次运行（只记录不推送）
+x-monitor once
+
+# 5. 常驻
+sudo tee /etc/systemd/system/x-monitor.service >/dev/null <<'UNIT'
+[Unit]
+Description=x-monitor - push new X posts to WeCom
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=ubuntu
+Environment=HOME=/home/ubuntu
+ExecStart=/usr/local/bin/x-monitor run
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now x-monitor
+```
+
+### 日常运维
+
+```bash
+systemctl status x-monitor                    # 是否在跑
+sudo journalctl -u x-monitor -n 30 --no-pager # 最近日志
+sudo journalctl -u x-monitor -f               # 实时
+sudo systemctl restart x-monitor              # 重启（改配置后）
+```
+
+改配置后必须重启：`sudo systemctl restart x-monitor`。
+
+### 关于限流（重要）
+
+FxTwitter 对单个出口 IP 的限制很紧，**超限时它返回 500 而不是 429**。
+表现：先是零星几个账号 500，继续请求就全部 500，并且会持续一段时间。
+
+应对：
+- 每轮 4 个账号 × 1 页 = 4 次请求，间隔 15 分钟，是最保守的配置，别再加 `max_pages`
+- **不要**手动连跑 `health` + `once` + `test`，很容易把 IP 打进限流
+- 代码已改为 **500 不重试**（只重试 404 / 502 / 503 / 504），避免火上浇油
+- 某个账号这轮失败了，下一轮自动补上，不需要干预
+- 如果真的被限了：停 30–60 分钟别请求，会自然恢复
+
+### 备用机切换
+
+主机器挂了或长期被限，把配置拷到备用机并同样装 systemd 即可：
+
+```bash
+rsync -a ~/.config/x-monitor/ ubuntu@<备用机IP>:.config/x-monitor/
+rsync -a ~/.local/state/x-monitor/ ubuntu@<备用机IP>:.local/state/x-monitor/
+```
+
+**两台不要同时跑**，否则同一账号会推两遍（各自的去重状态互不相通）。
+
+## 八、如果要换回本机运行
 
 ```bash
 brew services start zhangmanman/x-monitor/x-monitor   # 本机常驻
